@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:invontaire_local/constant/app_theme.dart';
 import 'package:invontaire_local/constant/color.dart';
 import 'package:invontaire_local/controoler/invontaire_controller.dart';
 import 'package:invontaire_local/data/model/product_model.dart';
 import 'package:invontaire_local/view/widget/InventaireWidget.dart';
 import 'package:invontaire_local/view/widget/onlinewidget.dart';
+import 'package:invontaire_local/view/widget/ui_kit.dart';
 
 class Invontaire extends GetView<InvontaireController> {
   const Invontaire({super.key});
@@ -14,80 +16,70 @@ class Invontaire extends GetView<InvontaireController> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColor.background,
-      appBar: _buildAppBar(),
+      appBar: AppBar(
+        toolbarHeight: 64,
+        leading: AppBackButton(onPressed: () => Get.back()),
+        leadingWidth: 60,
+        title: AppBarTitle(
+          title: 'Inventaire',
+          subtitle: '${controller.user?.usrLempNom ?? ''} / ${controller.user?.usrPntgNom ?? ''}',
+        ),
+        actions: [MiniOnlineWidget(count: controller.appController.countInvontaies)],
+      ),
       body: _buildBody(),
       resizeToAvoidBottomInset: false,
-      floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
-      bottomNavigationBar: _buildBottomBar(context),
+      bottomNavigationBar: _BottomActions(controller: controller, onSearch: () => _showSearchDialog(context)),
     );
   }
-
-  // ==================== APP BAR ====================
-
-  PreferredSizeWidget _buildAppBar() {
-    return AppBar(
-      backgroundColor: AppColor.background,
-      elevation: 0,
-      scrolledUnderElevation: 0,
-      toolbarHeight: Get.height * 0.1,
-      centerTitle: true,
-      title: Text(
-        '${controller.user?.usrLempNom ?? ''} / ${controller.user?.usrPntgNom ?? ''}',
-        style: TextStyle(
-          fontSize: Get.width * 0.045,
-          fontWeight: FontWeight.bold,
-          color: AppColor.primaryColor,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ),
-      leading: IconButton(
-        onPressed: () => Get.back(),
-        icon: Icon(Icons.arrow_back_ios_new, color: AppColor.primaryColor),
-      ),
-      actions: [
-        MiniOnlineWidget(count: controller.appController.countInvontaies),
-      ],
-    );
-  }
-
-  // ==================== BODY ====================
 
   Widget _buildBody() {
     return Obx(() {
       if (controller.isLoading.value) {
-        return const Center(
-          child: CircularProgressIndicator(
-            color: AppColor.primaryColor,
-            strokeWidth: 2,
-          ),
-        );
+        return const Center(child: CircularProgressIndicator(strokeWidth: 2.5));
       }
 
       return SafeArea(
         child: SingleChildScrollView(
           controller: controller.scrollController,
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           physics: const BouncingScrollPhysics(),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Selected article card
               Obx(() {
                 if (controller.selectedArticle.value != null) {
-                  return _SelectedArticleCard(controller: controller);
+                  return Padding(padding: const EdgeInsets.only(bottom: 20), child: _SelectedArticleCard(controller: controller));
                 }
                 return const SizedBox.shrink();
               }),
-
-              const SizedBox(height: 24),
-
-              // Inventory list or empty state
               Obx(() {
                 if (controller.inventaireDetaileList.isEmpty) {
-                  return const _EmptyState();
+                  return const AppCard(
+                    child: EmptyState(
+                      icon: Icons.inventory_2_outlined,
+                      title: 'List is empty',
+                      subtitle: 'Scannez un QR ou recherchez un article pour commencer',
+                    ),
+                  );
                 }
-
-                return _InventoryList(items: controller.inventaireDetaileList);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(left: 4, bottom: 10),
+                      child: Text(
+                        'SAISIES (${controller.inventaireDetaileList.length})',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColor.textMuted, letterSpacing: 1),
+                      ),
+                    ),
+                    ListView.builder(
+                      itemCount: controller.inventaireDetaileList.length,
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemBuilder: (_, index) => InventaireWidget(item: controller.inventaireDetaileList[index]),
+                    ),
+                  ],
+                );
               }),
             ],
           ),
@@ -96,64 +88,75 @@ class Invontaire extends GetView<InvontaireController> {
     });
   }
 
-  // ==================== BOTTOM BAR ====================
-
-  Widget _buildBottomBar(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom > 0 ? 0 : 16.0,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16.0),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: [
-            FloatingActionButton.extended(
-              heroTag: 'searchByName',
-              onPressed: () => _showSearchDialog(context),
-              backgroundColor: AppColor.primaryColor,
-              icon: const Icon(Icons.search, color: AppColor.white),
-              label: const Text(
-                'Code / Désignation',
-                style: TextStyle(
-                  color: AppColor.white,
-                  fontWeight: FontWeight.w400,
-                ),
-              ),
-            ),
-            FloatingActionButton(
-              heroTag: 'searchByQR',
-              onPressed: controller.scanQRCode,
-              backgroundColor: AppColor.primaryColor,
-              child: const Icon(Icons.qr_code_scanner, color: AppColor.white),
-            ),
-            FloatingActionButton.extended(
-              heroTag: 'Qte',
-              onPressed: () {},
-              backgroundColor: AppColor.secendcolor,
-              label: Text(
-                controller.inventaireDetaileList.length.toString(),
-                style: TextStyle(
-                  color: AppColor.white,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w400,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ==================== SEARCH DIALOG ====================
-
   void _showSearchDialog(BuildContext context) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      useSafeArea: true,
       builder: (context) => _SearchDialog(controller: controller),
+    );
+  }
+}
+
+// ==================== BOTTOM ACTIONS ====================
+
+class _BottomActions extends StatelessWidget {
+  final InvontaireController controller;
+  final VoidCallback onSearch;
+  const _BottomActions({required this.controller, required this.onSearch});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: AppColor.surface,
+        border: Border(top: BorderSide(color: AppColor.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: onSearch,
+                  icon: const Icon(Icons.search_rounded),
+                  label: const Text('Code / Désignation', overflow: TextOverflow.ellipsis),
+                ),
+              ),
+              const SizedBox(width: 10),
+              SizedBox(
+                height: 56,
+                width: 56,
+                child: FilledButton(
+                  onPressed: controller.scanQRCode,
+                  style: FilledButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(56, 56),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  ),
+                  child: const Icon(Icons.qr_code_scanner_rounded, size: 28),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Obx(
+                () => Container(
+                  height: 52,
+                  constraints: const BoxConstraints(minWidth: 52),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(color: AppColor.black, borderRadius: BorderRadius.circular(AppRadius.field)),
+                  child: Text(
+                    controller.inventaireDetaileList.length.toString(),
+                    style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800, fontFeatures: AppText.tabular),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -167,125 +170,63 @@ class _SelectedArticleCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final article = controller.selectedArticle.value;
     return Container(
-      margin: const EdgeInsets.symmetric(vertical: 30),
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColor.white,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: AppColor.primaryColor,
-            blurRadius: 30,
-            spreadRadius: 5,
-            offset: const Offset(0, 0),
-          ),
-        ],
+        color: AppColor.surface,
+        borderRadius: BorderRadius.circular(AppRadius.card),
+        border: Border.all(color: AppColor.primaryColor, width: 1.5),
+        boxShadow: [BoxShadow(color: AppColor.primaryColor.withValues(alpha: 0.12), blurRadius: 20, offset: const Offset(0, 8))],
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _buildHeader(),
-          const SizedBox(height: 20),
-          _buildQuantityInput(),
-          const SizedBox(height: 24),
-          _buildSaveButton(),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHeader() {
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
+          Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                controller.selectedArticle.value?.prdNom ?? '',
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: AppColor.black,
-                ),
-              ),
-              if (controller.selectedArticle.value?.prdNo != null) ...[
-                const SizedBox(height: 6),
-                Text(
-                  '# ${controller.selectedArticle.value?.prdNo}',
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: const Color.fromARGB(255, 34, 151, 187),
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-        IconButton(
-          onPressed: controller.clearSelection,
-          icon: const Icon(Icons.close_rounded),
-          color: AppColor.primaryColor,
-          style: IconButton.styleFrom(
-            backgroundColor: AppColor.primaryColor.withOpacity(0.1),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildQuantityInput() {
-    return Form(
-      key: controller.formState,
-      child: GetBuilder<InvontaireController>(
-        builder: (_) => _QuantityInputField(controller: controller),
-      ),
-    );
-  }
-
-  Widget _buildSaveButton() {
-    return SizedBox(
-      width: double.infinity,
-      height: 56,
-      child: Obx(
-        () => ElevatedButton(
-          onPressed: controller.isSaving.value
-              ? null
-              : () async {
-                  if (controller.formState.currentState!.validate()) {
-                    await controller.saveInvontaire();
-                  }
-                },
-          style: ElevatedButton.styleFrom(
-            backgroundColor: AppColor.primaryColor,
-            foregroundColor: AppColor.white,
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-          ),
-          child: controller.isSaving.value
-              ? const CircularProgressIndicator(
-                  color: AppColor.white,
-                  strokeWidth: 2,
-                )
-              : const Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.save),
-                    SizedBox(width: 8),
-                    Text(
-                      'Enregistrer',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
+                    if (article?.prdNo != null) ...[CodeBadge(article!.prdNo!), const SizedBox(height: 8)],
+                    Text(cleanDesignation(article?.prdNom), style: AppText.title.copyWith(fontSize: 18)),
                   ],
                 ),
-        ),
+              ),
+              IconButton(
+                onPressed: controller.clearSelection,
+                tooltip: 'Annuler',
+                icon: const Icon(Icons.close_rounded),
+                style: IconButton.styleFrom(backgroundColor: AppColor.background, minimumSize: const Size(44, 44)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Form(
+            key: controller.formState,
+            child: GetBuilder<InvontaireController>(builder: (_) => _QuantityInputField(controller: controller)),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            height: 52,
+            child: Obx(
+              () => FilledButton.icon(
+                onPressed: controller.isSaving.value
+                    ? null
+                    : () async {
+                        if (controller.formState.currentState!.validate()) {
+                          await controller.saveInvontaire();
+                        }
+                      },
+                icon: controller.isSaving.value
+                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                    : const Icon(Icons.save_rounded),
+                label: const Text('Enregistrer'),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -300,94 +241,39 @@ class _QuantityInputField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppColor.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: AppColor.primaryColor.withOpacity(0.08),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: TextFormField(
-        autofocus: true,
-        controller: controller.quantityController,
-        keyboardType: TextInputType.phone,
-        validator: _validateQuantity,
-        onChanged: (value) {
-          controller.formState.currentState!.validate();
-        },
-        inputFormatters: [
-          FilteringTextInputFormatter.allow(RegExp(r'[\d+\-*.]')),
-        ],
-        cursorColor: Colors.deepOrangeAccent,
-        style: const TextStyle(
-          color: Colors.deepOrangeAccent,
-          fontWeight: FontWeight.w600,
-          fontSize: 16,
-        ),
-        decoration: InputDecoration(
-          labelText: 'Quantité: [ ex: 25*5-3+4... ]',
-          labelStyle: const TextStyle(
-            color: AppColor.primaryColor,
-            fontWeight: FontWeight.w600,
-            fontSize: 16,
-          ),
-          hintStyle: TextStyle(
-            color: const Color.fromARGB(255, 143, 175, 185),
-            fontWeight: FontWeight.w600,
-            fontSize: 16,
-          ),
-          suffixText: controller.formatNumber(
-            controller.calculate(controller.quantityController.text),
-          ),
-          prefixIcon: Container(
-            margin: const EdgeInsets.all(12),
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  Colors.deepOrangeAccent.withOpacity(0.15),
-                  Colors.deepOrangeAccent.withOpacity(0.08),
-                ],
-              ),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Icon(
-              Icons.calculate_outlined,
-              color: Colors.deepOrangeAccent,
-              size: 20,
-            ),
-          ),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(16),
-            borderSide: const BorderSide(color: AppColor.primaryColor),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(16),
-            borderSide: BorderSide(
-              color: AppColor.primaryColor.withOpacity(0.3),
-              width: 1,
-            ),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(16),
-            borderSide: const BorderSide(
-              color: AppColor.primaryColor,
-              width: 2,
-            ),
-          ),
-          filled: true,
-          fillColor: AppColor.white,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 18,
+    final result = controller.formatNumber(controller.calculate(controller.quantityController.text));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextFormField(
+          autofocus: true,
+          controller: controller.quantityController,
+          keyboardType: TextInputType.phone,
+          validator: _validateQuantity,
+          onChanged: (value) {
+            controller.formState.currentState!.validate();
+          },
+          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d+\-*.]'))],
+          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColor.black, fontFeatures: AppText.tabular),
+          decoration: const InputDecoration(
+            labelText: 'Quantité',
+            hintText: 'ex: 25*5-3+4…',
+            prefixIcon: Icon(Icons.calculate_outlined),
           ),
         ),
-      ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(color: AppColor.primarySoft, borderRadius: BorderRadius.circular(AppRadius.field)),
+          child: Row(
+            children: [
+              const Text('Total', style: TextStyle(fontWeight: FontWeight.w700, color: AppColor.primaryDark)),
+              const Spacer(),
+              Text(result, style: AppText.number.copyWith(color: AppColor.primaryDark, fontSize: 20)),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -396,9 +282,7 @@ class _QuantityInputField extends StatelessWidget {
       return 'Veuillez entrer une valeur';
     }
 
-    final decimalExpressionRegex = RegExp(
-      r'^[+-]?(\d+(\.\d*)?|\.\d+)([+\-*](\d+(\.\d*)?|\.\d+))*$',
-    );
+    final decimalExpressionRegex = RegExp(r'^[+-]?(\d+(\.\d*)?|\.\d+)([+\-*](\d+(\.\d*)?|\.\d+))*$');
 
     if (!decimalExpressionRegex.hasMatch(value)) {
       return 'Veuillez entrer un nombre ou une expression valide utilisant +, -, et * '
@@ -409,78 +293,7 @@ class _QuantityInputField extends StatelessWidget {
   }
 }
 
-// ==================== INVENTORY LIST ====================
-
-class _InventoryList extends StatelessWidget {
-  final List items;
-
-  const _InventoryList({required this.items});
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView.builder(
-      itemCount: items.length,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemBuilder: (_, index) {
-        return InventaireWidget(item: items[index]);
-      },
-    );
-  }
-}
-
-// ==================== EMPTY STATE ====================
-
-class _EmptyState extends StatelessWidget {
-  const _EmptyState();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(48),
-      decoration: BoxDecoration(
-        color: AppColor.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: AppColor.primaryColor.withOpacity(0.1),
-          width: 2,
-        ),
-      ),
-      child: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  AppColor.primaryColor.withOpacity(0.1),
-                  AppColor.primaryColor.withOpacity(0.05),
-                ],
-              ),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              Icons.inventory_2_outlined,
-              size: 64,
-              color: AppColor.primaryColor.withOpacity(0.6),
-            ),
-          ),
-          const SizedBox(height: 24),
-          const Text(
-            'List is empty',
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              color: AppColor.primaryColor,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ==================== SEARCH DIALOG ====================
+// ==================== SEARCH SHEET ====================
 
 class _SearchDialog extends StatelessWidget {
   final InvontaireController controller;
@@ -489,139 +302,58 @@ class _SearchDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return SizedBox(
       height: MediaQuery.of(context).size.height * 0.85,
-      decoration: const BoxDecoration(
-        color: AppColor.background,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(25)),
-      ),
-      child: Column(
-        children: [
-          _buildDragHandle(),
-          _buildHeader(),
-          const SizedBox(height: 16),
-          _buildSearchField(),
-          const SizedBox(height: 16),
-          Expanded(child: _buildSearchResults()),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDragHandle() {
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 12),
-      width: 40,
-      height: 4,
-      decoration: BoxDecoration(
-        color: AppColor.primaryColor.withOpacity(0.3),
-        borderRadius: BorderRadius.circular(2),
-      ),
-    );
-  }
-
-  Widget _buildHeader() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-      child: const Text(
-        'Recherche article',
-        style: TextStyle(
-          fontSize: 22,
-          fontWeight: FontWeight.bold,
-          color: AppColor.primaryColor,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSearchField() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24),
-      child: Container(
-        decoration: BoxDecoration(
-          color: AppColor.white,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [
-            BoxShadow(
-              color: AppColor.primaryColor.withOpacity(0.1),
-              blurRadius: 10,
-              offset: const Offset(0, 4),
+      child: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 0, 20, 12),
+              child: Text('Recherche article', style: AppText.title),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: TextField(
+                autofocus: true,
+                onChanged: controller.filterProducts,
+                decoration: const InputDecoration(hintText: 'Code / Désignation', prefixIcon: Icon(Icons.search_rounded)),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              child: Obx(() {
+                if (controller.filteredProducts.isEmpty) {
+                  return Center(
+                    child: EmptyState(
+                      icon: Icons.search_off_rounded,
+                      title: controller.searchQuery.isEmpty ? 'Recherche article' : 'Aucun article trouvé',
+                    ),
+                  );
+                }
+                return ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  itemCount: controller.filteredProducts.length,
+                  itemBuilder: (context, index) {
+                    final article = controller.filteredProducts[index];
+                    return _SearchResultItem(
+                      article: article!,
+                      onTap: () {
+                        controller.selectArticle(article);
+                        Get.back();
+                      },
+                    );
+                  },
+                );
+              }),
             ),
           ],
         ),
-        child: TextField(
-          autofocus: true,
-          onChanged: controller.filterProducts,
-          decoration: InputDecoration(
-            hintText: 'Code / Désignation',
-            hintStyle: TextStyle(color: AppColor.primaryColor.withOpacity(0.5)),
-            prefixIcon: const Icon(Icons.search, color: AppColor.primaryColor),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
-              borderSide: BorderSide.none,
-            ),
-            filled: true,
-            fillColor: AppColor.white,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 20,
-              vertical: 16,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSearchResults() {
-    return Obx(() {
-      if (controller.filteredProducts.isEmpty) {
-        return _buildEmptySearchState();
-      }
-
-      return ListView.builder(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        itemCount: controller.filteredProducts.length,
-        itemBuilder: (context, index) {
-          final article = controller.filteredProducts[index];
-          return _SearchResultItem(
-            article: article!,
-            onTap: () {
-              controller.selectArticle(article);
-              Get.back();
-            },
-          );
-        },
-      );
-    });
-  }
-
-  Widget _buildEmptySearchState() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Icons.search_off,
-            size: 64,
-            color: AppColor.primaryColor.withOpacity(0.3),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            controller.searchQuery.isEmpty
-                ? 'Recherche article'
-                : 'Aucun article trouvé',
-            style: TextStyle(
-              fontSize: 16,
-              color: AppColor.primaryColor.withOpacity(0.6),
-            ),
-          ),
-        ],
       ),
     );
   }
 }
-
-// ==================== SEARCH RESULT ITEM ====================
 
 class _SearchResultItem extends StatelessWidget {
   final Product article;
@@ -631,75 +363,26 @@ class _SearchResultItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        color: AppColor.white,
-        border: Border.all(
-          color: AppColor.primaryColor.withOpacity(0.5),
-          width: 1,
-        ),
-      ),
-      child: InkWell(
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: AppCard(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        splashColor: AppColor.primaryColor.withOpacity(0.1),
-        highlightColor: AppColor.primaryColor.withOpacity(0.05),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              Expanded(child: _buildContent()),
-              _buildArrowIcon(),
-            ],
-          ),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if ((article.prdNo ?? '').isNotEmpty) ...[CodeBadge(article.prdNo!), const SizedBox(height: 6)],
+                  Text(cleanDesignation(article.prdNom), style: AppText.body.copyWith(fontWeight: FontWeight.w600), maxLines: 3, overflow: TextOverflow.ellipsis),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            const Icon(Icons.chevron_right_rounded, color: AppColor.grey),
+          ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildContent() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          article.prdNom ?? '',
-          style: const TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-            color: AppColor.black,
-            letterSpacing: 0.2,
-          ),
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-        ),
-        const SizedBox(height: 4),
-        Text(
-          article.prdNo ?? '',
-          style: TextStyle(
-            fontSize: 13,
-            color: const Color.fromARGB(255, 34, 151, 187),
-            fontWeight: FontWeight.w500,
-          ),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ],
-    );
-  }
-
-  Widget _buildArrowIcon() {
-    return Container(
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: AppColor.primaryColor.withOpacity(0.1),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Icon(
-        Icons.arrow_forward_ios_rounded,
-        size: 16,
-        color: AppColor.primaryColor.withOpacity(0.7),
       ),
     );
   }

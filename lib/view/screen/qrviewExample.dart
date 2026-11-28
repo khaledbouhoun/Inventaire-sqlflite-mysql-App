@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:invontaire_local/constant/app_theme.dart';
 import 'package:invontaire_local/constant/color.dart';
 import 'package:invontaire_local/controoler/app_controller.dart';
 import 'package:qr_code_scanner_plus/qr_code_scanner_plus.dart';
@@ -11,97 +12,60 @@ class QRViewExample extends StatefulWidget {
   State<StatefulWidget> createState() => _QRViewExampleState();
 }
 
-class _QRViewExampleState extends State<QRViewExample>
-    with SingleTickerProviderStateMixin {
+class _QRViewExampleState extends State<QRViewExample> with SingleTickerProviderStateMixin {
   final GlobalKey qrKey = GlobalKey(debugLabel: 'QR');
   QRViewController? controller;
   String? qrText;
   bool isScanning = true;
   bool hasScanned = false;
+  bool flashOn = false;
   late AnimationController _animationController;
   late Animation<double> _animation;
 
   @override
   void initState() {
     super.initState();
-    _animationController = AnimationController(
-      duration: const Duration(seconds: 2),
-      vsync: this,
-    )..repeat(reverse: true);
-    _animation = Tween<double>(begin: 0, end: 1).animate(_animationController);
+    _animationController = AnimationController(duration: const Duration(seconds: 2), vsync: this)..repeat(reverse: true);
+    _animation = CurvedAnimation(parent: _animationController, curve: Curves.easeInOut);
+  }
+
+  Future<void> _toggleFlash() async {
+    await controller?.toggleFlash();
+    final status = await controller?.getFlashStatus();
+    if (mounted) setState(() => flashOn = status ?? false);
   }
 
   @override
   Widget build(BuildContext context) {
+    final cutOut = MediaQuery.of(context).size.width * 0.72;
+
     return Scaffold(
       backgroundColor: Colors.black,
       extendBodyBehindAppBar: true,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
-        elevation: 0,
-        leading: IconButton(
-          onPressed: () => Get.back(),
-          icon: Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: Colors.black.withOpacity(0.5),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.arrow_back_ios_new,
-              color: Colors.white,
-              size: 20,
-            ),
-          ),
+        foregroundColor: Colors.white,
+        toolbarHeight: 64,
+        leadingWidth: 64,
+        leading: Padding(
+          padding: const EdgeInsets.only(left: 12),
+          child: _GlassButton(icon: Icons.arrow_back_rounded, tooltip: 'Retour', onPressed: () => Get.back()),
         ),
-        title: const Text(
-          'Scanner le code QR',
-          style: TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.bold,
-            fontSize: 20,
-          ),
-        ),
+        title: const Text('Scanner le code QR', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 18)),
         centerTitle: true,
-        actions: [
-          IconButton(
-            onPressed: () async {
-              await controller?.toggleFlash();
-              setState(() {});
-            },
-            icon: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.black.withOpacity(0.5),
-                shape: BoxShape.circle,
-              ),
-              child: FutureBuilder<bool?>(
-                future: controller?.getFlashStatus(),
-                builder: (context, snapshot) {
-                  return Icon(
-                    snapshot.data == true ? Icons.flash_on : Icons.flash_off,
-                    color: Colors.white,
-                    size: 20,
-                  );
-                },
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-        ],
       ),
       body: Stack(
         children: [
-          // QR Scanner View
           QRView(
             key: qrKey,
             onQRViewCreated: _onQRViewCreated,
             overlay: QrScannerOverlayShape(
-              borderColor: AppColor.primaryColor,
-              borderRadius: 20,
-              borderLength: 40,
-              borderWidth: 8,
-              cutOutSize: MediaQuery.of(context).size.width * 0.75,
+              borderColor: hasScanned ? AppColor.success : AppColor.primaryColor,
+              borderRadius: 24,
+              borderLength: 36,
+              borderWidth: 6,
+              overlayColor: Colors.black.withValues(alpha: 0.6),
+              cutOutSize: cutOut,
             ),
           ),
 
@@ -110,144 +74,97 @@ class _QRViewExampleState extends State<QRViewExample>
             Positioned.fill(
               child: Center(
                 child: SizedBox(
-                  width: MediaQuery.of(context).size.width * 0.75,
-                  height: MediaQuery.of(context).size.width * 0.75,
+                  width: cutOut - 24,
+                  height: cutOut - 24,
                   child: AnimatedBuilder(
                     animation: _animation,
-                    builder: (context, child) {
-                      return Stack(
-                        children: [
-                          Positioned(
-                            top:
-                                _animation.value *
-                                MediaQuery.of(context).size.width *
-                                0.75,
-                            left: 0,
-                            right: 0,
-                            child: Container(
-                              height: 2,
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  colors: [
-                                    Colors.transparent,
-                                    AppColor.primaryColor,
-                                    Colors.transparent,
-                                  ],
-                                ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: AppColor.primaryColor,
-                                    blurRadius: 10,
-                                    spreadRadius: 2,
-                                  ),
-                                ],
-                              ),
-                            ),
+                    builder: (context, child) => Align(
+                      alignment: Alignment(0, _animation.value * 2 - 1),
+                      child: Container(
+                        height: 2,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              AppColor.primaryColor.withValues(alpha: 0),
+                              AppColor.primaryColor,
+                              AppColor.primaryColor.withValues(alpha: 0),
+                            ],
                           ),
-                        ],
-                      );
-                    },
+                          boxShadow: [BoxShadow(color: AppColor.primaryColor.withValues(alpha: 0.6), blurRadius: 12, spreadRadius: 1)],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
 
-          // Bottom instruction card
+          // Bottom status / result sheet
           Positioned(
-            bottom: 0,
             left: 0,
             right: 0,
-            child: Container(
-              margin: const EdgeInsets.all(20),
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColor.primaryColor.withOpacity(0.3),
-                    blurRadius: 20,
-                    offset: const Offset(0, 10),
-                  ),
-                ],
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (hasScanned) ...[
-                    // Success state
-                    Container(
-                      padding: const EdgeInsets.all(16),
+            bottom: 0,
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (!hasScanned)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: _FlashToggle(on: flashOn, onPressed: _toggleFlash),
+                      ),
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 250),
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(18),
                       decoration: BoxDecoration(
-                        color: Colors.green.shade50,
-                        shape: BoxShape.circle,
+                        color: AppColor.surface,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: hasScanned ? AppColor.success.withValues(alpha: 0.4) : AppColor.border),
                       ),
-                      child: Icon(
-                        Icons.check_circle,
-                        color: Colors.green.shade600,
-                        size: 48,
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: hasScanned ? AppColor.successSoft : AppColor.primarySoft,
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Icon(
+                              hasScanned ? Icons.check_circle_rounded : Icons.qr_code_scanner_rounded,
+                              color: hasScanned ? AppColor.success : AppColor.primaryColor,
+                              size: 26,
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  hasScanned ? 'Code QR scanné !' : 'Positionnez le code QR dans le cadre',
+                                  style: AppText.heading.copyWith(color: hasScanned ? AppColor.success : AppColor.black),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  hasScanned ? (qrText ?? '') : 'Le scanner détectera et sélectionnera automatiquement le produit',
+                                  style: AppText.muted.copyWith(fontFeatures: hasScanned ? AppText.tabular : null),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Code QR scanné !',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.green.shade700,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      qrText ?? '',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: AppColor.primaryColor.withOpacity(0.7),
-                      ),
-                      textAlign: TextAlign.center,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ] else ...[
-                    // Scanning state
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            AppColor.primaryColor.withOpacity(0.1),
-                            AppColor.primaryColor.withOpacity(0.05),
-                          ],
-                        ),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        Icons.qr_code_scanner,
-                        color: AppColor.primaryColor,
-                        size: 48,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    const Text(
-                      'Positionnez le code QR dans le cadre',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: AppColor.primaryColor,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Le scanner détectera et sélectionnera automatiquement le produit',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: AppColor.primaryColor.withOpacity(0.7),
-                      ),
-                      textAlign: TextAlign.center,
                     ),
                   ],
-                ],
+                ),
               ),
             ),
           ),
@@ -261,9 +178,7 @@ class _QRViewExampleState extends State<QRViewExample>
     this.controller = controller;
 
     controller.scannedDataStream.listen((scanData) {
-      final Map<String, String> nameAndQty = appController.removeQtyFromName(
-        scanData.code!,
-      );
+      final Map<String, String> nameAndQty = appController.removeQtyFromName(scanData.code!);
       if (!hasScanned && scanData.code != null && scanData.code!.isNotEmpty) {
         setState(() {
           qrText = nameAndQty['cleanName'];
@@ -273,10 +188,7 @@ class _QRViewExampleState extends State<QRViewExample>
 
         controller.pauseCamera();
 
-        // Provide haptic feedback
-        // HapticFeedback.mediumImpact();
-
-        print("QR VALUE: ${nameAndQty['cleanName']}");
+        debugPrint("QR VALUE: ${nameAndQty['cleanName']}");
 
         // Automatically return to previous page with result after a short delay
         Future.delayed(const Duration(milliseconds: 800), () {
@@ -298,7 +210,46 @@ class _QRViewExampleState extends State<QRViewExample>
   @override
   void dispose() {
     _animationController.dispose();
-    controller?.dispose();
     super.dispose();
+  }
+}
+
+class _GlassButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  const _GlassButton({required this.icon, required this.tooltip, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      onPressed: onPressed,
+      tooltip: tooltip,
+      style: IconButton.styleFrom(backgroundColor: Colors.black.withValues(alpha: 0.45), minimumSize: const Size(48, 48)),
+      icon: Icon(icon, color: Colors.white),
+    );
+  }
+}
+
+class _FlashToggle extends StatelessWidget {
+  final bool on;
+  final VoidCallback onPressed;
+  const _FlashToggle({required this.on, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: on ? AppColor.warningSoft : Colors.black.withValues(alpha: 0.5),
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onPressed,
+        child: SizedBox(
+          width: 64,
+          height: 64,
+          child: Icon(on ? Icons.flash_on_rounded : Icons.flash_off_rounded, color: on ? AppColor.warning : Colors.white, size: 28),
+        ),
+      ),
+    );
   }
 }

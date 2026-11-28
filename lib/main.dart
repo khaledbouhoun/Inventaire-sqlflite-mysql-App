@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:invontaire_local/constant/app_theme.dart';
 import 'package:invontaire_local/intialbindings.dart';
 import 'package:invontaire_local/view/screen/login.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,7 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Get.putAsync(() => MyServices().init());
-  runApp(MyApp());
+  runApp(const MyApp());
 }
 
 class MyServices extends GetxService {
@@ -23,6 +24,6 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GetMaterialApp(debugShowCheckedModeBanner: false, initialBinding: InitialBindings(), home: Login());
+    return GetMaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light, initialBinding: InitialBindings(), home: Login());
   }
 }

@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:invontaire_local/constant/app_theme.dart';
 import 'package:invontaire_local/constant/color.dart';
 import 'package:invontaire_local/data/model/invontaie_model.dart';
+import 'package:invontaire_local/view/widget/ui_kit.dart';
 
+/// Inventory entry card. Shows the counted quantity (inv_qte) — never prd_qte.
 class InventaireWidget extends StatelessWidget {
   final Invontaie item;
 
@@ -10,163 +13,70 @@ class InventaireWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      elevation: 0,
-      color: Colors.white,
-      margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: AppColor.primaryColor.withOpacity(.5),
-          width: 1,
-        ),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () {},
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              /// Product Name
-              Text(
-                item.invPrdNom ?? "Product Name",
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.black87,
-                ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
+    final qte = item.invQte ?? 0;
+    final pending = item.isUploaded == 0;
 
-              const SizedBox(height: 4),
-
-              /// Product Code
-              if (item.invPrdNo != null && item.invPrdNo!.isNotEmpty)
-                Text(
-                  '# ${item.invPrdNo!}',
-                  style: TextStyle(
-                    fontSize: 15,
-                    color: const Color.fromARGB(255, 34, 151, 187),
-                    fontWeight: FontWeight.w500,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: AppCard(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (item.invPrdNo != null && item.invPrdNo!.isNotEmpty) ...[CodeBadge(item.invPrdNo!), const SizedBox(height: 6)],
+                      Text(
+                        cleanDesignation(item.invPrdNom).isEmpty ? 'Article' : cleanDesignation(item.invPrdNom),
+                        style: AppText.heading,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
                   ),
                 ),
-
-              const SizedBox(height: 16),
-
-              /// Quantity Display
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
+                const SizedBox(width: 12),
+                Container(
+                  constraints: const BoxConstraints(minWidth: 64),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(color: AppColor.primarySoft, borderRadius: BorderRadius.circular(12)),
+                  child: Column(
+                    children: [
+                      Text(qte.toStringAsFixed(qte % 1 == 0 ? 0 : 2), style: AppText.number.copyWith(color: AppColor.primaryDark, fontSize: 20)),
+                      const Text('Pcs', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColor.textMuted)),
+                    ],
+                  ),
                 ),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  color: AppColor.primaryColor.withOpacity(0.1),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      "Quantité :",
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.black,
-                      ),
-                    ),
-                    Row(
-                      children: [
-                        Text(
-                          item.invQte!.toStringAsFixed(
-                            item.invQte! % 1 == 0 ? 0 : 2,
-                          ),
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
-                            color: AppColor.primaryColor,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          "Pcs",
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                            color: Colors.black,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 12),
-
-              /// Footer - Expression & Date
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  /// Expression
-                  if (item.invExp != null && item.invExp!.isNotEmpty)
-                    Flexible(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(8),
-                          color: Colors.orange.shade50,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(
-                              child: Text(
-                                "Exp:",
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  color: Colors.orange.shade700,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            const SizedBox(width: 4),
-                            Flexible(
-                              child: Text(
-                                item.invExp!,
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  color: Colors.orange.shade700,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                  /// Date
-                  if (item.invDate != null)
-                    Text(
-                      DateFormat("dd MMM | HH:mm").format(item.invDate!),
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppColor.grey,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                ],
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if ((item.invLempNom ?? '').isNotEmpty) AppPill(label: item.invLempNom!, icon: Icons.place_outlined),
+                if ((item.invPntgNom ?? '').isNotEmpty) AppPill(label: item.invPntgNom!, icon: Icons.schedule_rounded),
+                if ((item.invExp ?? '').isNotEmpty) AppPill.warning(label: 'Exp: ${item.invExp!}', icon: Icons.calculate_outlined, tabular: true),
+                if (pending)
+                  const AppPill.warning(label: 'En attente', icon: Icons.cloud_upload_outlined)
+                else
+                  const AppPill.success(label: 'Synchronisé', icon: Icons.cloud_done_outlined),
+              ],
+            ),
+            if (item.invDate != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                DateFormat("dd MMM | HH:mm").format(item.invDate!),
+                style: AppText.muted.copyWith(fontSize: 12, fontFeatures: AppText.tabular),
               ),
             ],
-          ),
+          ],
         ),
       ),
     );

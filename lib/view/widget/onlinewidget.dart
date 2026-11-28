@@ -1,374 +1,199 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:invontaire_local/constant/app_theme.dart';
+import 'package:invontaire_local/constant/color.dart';
 import 'package:invontaire_local/controoler/app_controller.dart';
-import 'dart:ui';
 
-class OnlineLoginWidget extends StatefulWidget {
+enum _SyncState { uploading, online, offline }
+
+class _SyncStyle {
+  final Color fg;
+  final Color bg;
+  final IconData icon;
+  final String label;
+  const _SyncStyle(this.fg, this.bg, this.icon, this.label);
+}
+
+_SyncState _stateOf(AppController c) {
+  if (c.isUploading.value) return _SyncState.uploading;
+  return c.isOnline.value ? _SyncState.online : _SyncState.offline;
+}
+
+_SyncStyle _styleOf(_SyncState s) {
+  switch (s) {
+    case _SyncState.uploading:
+      return const _SyncStyle(AppColor.primaryColor, AppColor.primarySoft, Icons.cloud_sync_rounded, 'Synchronisation…');
+    case _SyncState.online:
+      return const _SyncStyle(AppColor.success, AppColor.successSoft, Icons.cloud_done_rounded, 'En ligne');
+    case _SyncState.offline:
+      return const _SyncStyle(AppColor.danger, AppColor.dangerSoft, Icons.cloud_off_rounded, 'Hors ligne');
+  }
+}
+
+/// Full-width sync status banner (login screen).
+class OnlineLoginWidget extends StatelessWidget {
   const OnlineLoginWidget({super.key});
 
   @override
-  State<OnlineLoginWidget> createState() => _OnlineLoginWidgetState();
-}
-
-class _OnlineLoginWidgetState extends State<OnlineLoginWidget>
-    with TickerProviderStateMixin {
-  late AnimationController _pulseController;
-  late Animation<double> _pulseAnimation;
-
-  AppController get controller => Get.find<AppController>();
-
-  @override
-  void initState() {
-    super.initState();
-
-    _pulseController = AnimationController(
-      duration: const Duration(milliseconds: 1200),
-      vsync: this,
-    )..repeat(reverse: true);
-
-    _pulseAnimation = Tween<double>(begin: 0.95, end: 1.10).animate(
-      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
-    );
-  }
-
-  @override
-  void dispose() {
-    _pulseController.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    const green = Color(0xFF1CCF6A);
-    const red = Color(0xFFFF5A5A);
-    const bleu = Color(0xFF4287FF);
-
-    return Obx(
-      () => AnimatedContainer(
-        duration: const Duration(milliseconds: 350),
-        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(50),
-          color: Colors.white.withOpacity(0.8),
-          boxShadow: [
-            BoxShadow(
-              color:
-                  (controller.isUploading.value
-                          ? bleu
-                          : controller.isOnline.value
-                          ? green
-                          : red)
-                      .withOpacity(0.25),
-              blurRadius: 18,
-              spreadRadius: 3,
-              offset: const Offset(0, 5),
-            ),
-          ],
-        ),
+    final controller = Get.find<AppController>();
+    return Obx(() {
+      final st = _styleOf(_stateOf(controller));
+      return AnimatedContainer(
+        duration: const Duration(milliseconds: 250),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(color: st.bg, borderRadius: BorderRadius.circular(AppRadius.pill)),
         child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Hero(
-              tag: "online-status",
-              child: ScaleTransition(
-                scale: _pulseAnimation,
-                child: Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: controller.isUploading.value
-                        ? bleu
-                        : controller.isOnline.value
-                        ? green
-                        : red,
-                    boxShadow: [
-                      BoxShadow(
-                        color:
-                            (controller.isUploading.value
-                                    ? bleu
-                                    : controller.isOnline.value
-                                    ? green
-                                    : red)
-                                .withOpacity(0.55),
-                        blurRadius: 18,
-                        spreadRadius: 3,
-                      ),
-                    ],
-                  ),
-                  child: Icon(
-                    controller.isUploading.value
-                        ? Icons.cloud_upload_rounded
-                        : controller.isOnline.value
-                        ? Icons.wifi_rounded
-                        : Icons.wifi_off_rounded,
-                    color: Colors.white,
-                    size: 22,
-                  ),
-                ),
-              ),
-            ),
-
-            const SizedBox(width: 14),
-
-            Text(
-              controller.isUploading.value
-                  ? "Synchroniser ..."
-                  : controller.isOnline.value
-                  ? "en ligne"
-                  : " hors ligne",
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: controller.isUploading.value
-                    ? bleu
-                    : controller.isOnline.value
-                    ? green
-                    : red,
-              ),
-            ),
+            _Dot(color: st.fg, animate: controller.isUploading.value),
+            const SizedBox(width: 8),
+            Icon(st.icon, size: 18, color: st.fg),
+            const SizedBox(width: 6),
+            Text(st.label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: st.fg)),
           ],
         ),
-      ),
-    );
+      );
+    });
   }
 }
 
-class OnlineWidget extends StatefulWidget {
+/// Compact status pill for app bars, showing pending items when present.
+class OnlineWidget extends StatelessWidget {
   const OnlineWidget({super.key});
 
   @override
-  State<OnlineWidget> createState() => _OnlineWidgetState();
-}
-
-class _OnlineWidgetState extends State<OnlineWidget>
-    with TickerProviderStateMixin {
-  late AnimationController _pulseController;
-  late Animation<double> _pulseAnimation;
-
-  @override
-  void initState() {
-    super.initState();
-
-    _pulseController = AnimationController(
-      duration: const Duration(milliseconds: 1200),
-      vsync: this,
-    )..repeat(reverse: true);
-
-    _pulseAnimation = Tween<double>(begin: 1.0, end: 1.18).animate(
-      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
-    );
-  }
-
-  @override
-  void dispose() {
-    _pulseController.dispose();
-    super.dispose();
-  }
-
-  AppController get controller => Get.find<AppController>();
-
-  @override
   Widget build(BuildContext context) {
-    const green = Color(0xFF19CF74);
-    const red = Color(0xFFFF4242);
-    const bleu = Color(0xFF4287FF);
-
-    return Obx(
-      () => Hero(
-        tag: "online-status",
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 400),
-          margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-          padding: const EdgeInsets.all(5),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(60),
-            gradient: LinearGradient(
-              colors: controller.isUploading.value
-                  ? [bleu.withOpacity(0.8), bleu]
-                  : controller.isOnline.value
-                  ? [green.withOpacity(0.8), green]
-                  : [red.withOpacity(0.8), red],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: controller.isUploading.value
-                    ? bleu.withOpacity(0.45)
-                    : controller.isOnline.value
-                    ? green.withOpacity(0.45)
-                    : red.withOpacity(0.45),
-                blurRadius: 10,
-                spreadRadius: 1,
-                offset: const Offset(0, 0),
-              ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(60),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 4, sigmaY: 4),
-              child: ScaleTransition(
-                scale: _pulseAnimation,
-                child: Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.white.withOpacity(0.65),
-                        blurRadius: 10,
-                        spreadRadius: 2,
-                      ),
-                    ],
-                  ),
-
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(60),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 4, sigmaY: 4),
-                      child: ScaleTransition(
-                        scale: _pulseAnimation,
-                        child: Container(
-                          padding: const EdgeInsets.all(6),
-                          decoration: BoxDecoration(
-                            color: controller.isUploading.value
-                                ? bleu
-                                : controller.isOnline.value
-                                ? green
-                                : red,
-                            shape: BoxShape.circle,
-                            boxShadow: [
-                              BoxShadow(
-                                color: controller.isUploading.value
-                                    ? bleu
-                                    : controller.isOnline.value
-                                    ? green
-                                    : red.withOpacity(0.65),
-                                blurRadius: 10,
-                                spreadRadius: 2,
-                              ),
-                            ],
-                          ),
-                          child: Icon(
-                            controller.isUploading.value
-                                ? Icons.cloud_upload_rounded
-                                : controller.isOnline.value
-                                ? Icons.wifi_rounded
-                                : Icons.wifi_off_rounded,
-                            color: Colors.white,
-                            size: 18,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+    final controller = Get.find<AppController>();
+    return Obx(() {
+      final st = _styleOf(_stateOf(controller));
+      final pending = controller.countInvontaies.value + controller.countGestQr.value;
+      return Padding(
+        padding: const EdgeInsets.only(right: 12),
+        child: Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(color: st.bg, borderRadius: BorderRadius.circular(AppRadius.pill)),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _Dot(color: st.fg, animate: controller.isUploading.value),
+                const SizedBox(width: 6),
+                Text(st.label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: st.fg)),
+                if (pending > 0) ...[
+                  const SizedBox(width: 6),
+                  _CountBubble(count: pending, color: st.fg),
+                ],
+              ],
             ),
           ),
         ),
-      ),
-    );
+      );
+    });
   }
 }
 
-// online widget mini
-
-class MiniOnlineWidget extends StatefulWidget {
+/// Icon-only sync indicator; shows [count] pending items while uploading.
+class MiniOnlineWidget extends StatelessWidget {
   const MiniOnlineWidget({super.key, this.count});
 
   final RxInt? count;
 
   @override
-  State<MiniOnlineWidget> createState() => _MiniOnlineWidgetState();
+  Widget build(BuildContext context) {
+    final controller = Get.find<AppController>();
+    return Obx(() {
+      final state = _stateOf(controller);
+      final st = _styleOf(state);
+      final n = count?.value ?? 0;
+      return Padding(
+        padding: const EdgeInsets.only(right: 12),
+        child: Tooltip(
+          message: st.label,
+          child: Container(
+            height: 44,
+            constraints: const BoxConstraints(minWidth: 44),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(color: st.bg, borderRadius: BorderRadius.circular(AppRadius.pill)),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(st.icon, size: 20, color: st.fg),
+                if (state == _SyncState.uploading) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    '$n',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: st.fg, fontFeatures: AppText.tabular),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    });
+  }
 }
 
-class _MiniOnlineWidgetState extends State<MiniOnlineWidget>
-    with TickerProviderStateMixin {
-  late AnimationController _pulseController;
-  late Animation<double> _pulseAnimation;
+class _CountBubble extends StatelessWidget {
+  final int count;
+  final Color color;
+  const _CountBubble({required this.count, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(AppRadius.pill)),
+      child: Text(
+        '$count',
+        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white, fontFeatures: AppText.tabular),
+      ),
+    );
+  }
+}
+
+class _Dot extends StatefulWidget {
+  final Color color;
+  final bool animate;
+  const _Dot({required this.color, required this.animate});
+
+  @override
+  State<_Dot> createState() => _DotState();
+}
+
+class _DotState extends State<_Dot> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
 
   @override
   void initState() {
     super.initState();
+    if (widget.animate) _c.repeat(reverse: true);
+  }
 
-    _pulseController = AnimationController(
-      duration: const Duration(milliseconds: 1200),
-      vsync: this,
-    )..repeat(reverse: true);
-
-    _pulseAnimation = Tween<double>(begin: 1.0, end: 1.15).animate(
-      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
-    );
+  @override
+  void didUpdateWidget(covariant _Dot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.animate && !_c.isAnimating) {
+      _c.repeat(reverse: true);
+    } else if (!widget.animate && _c.isAnimating) {
+      _c.stop();
+      _c.value = 1;
+    }
   }
 
   @override
   void dispose() {
-    _pulseController.dispose();
+    _c.dispose();
     super.dispose();
   }
 
-  AppController get controller => Get.find<AppController>();
-
   @override
   Widget build(BuildContext context) {
-    const green = Color(0xFF19CF74);
-    const red = Color(0xFFFF4242);
-    const bleu = Color(0xFF4287FF);
-
-    return Obx(
-      () => Hero(
-        tag: "online-status",
-        child: AnimatedContainer(
-          alignment: .center,
-          duration: const Duration(milliseconds: 400),
-          margin: const EdgeInsets.all(5),
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(25),
-            gradient: LinearGradient(
-              colors: controller.isUploading.value
-                  ? [bleu.withOpacity(0.8), bleu]
-                  : controller.isOnline.value
-                  ? [green.withOpacity(0.8), green]
-                  : [red.withOpacity(0.8), red],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: controller.isUploading.value
-                    ? bleu.withOpacity(0.45)
-                    : controller.isOnline.value
-                    ? green.withOpacity(0.45)
-                    : red.withOpacity(0.45),
-                blurRadius: 10,
-                spreadRadius: 1,
-                offset: const Offset(0, 0),
-              ),
-            ],
-          ),
-          child: controller.isUploading.value
-              ? Text(
-                  widget.count?.value.toString() ?? "0",
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                  ),
-                )
-              : Icon(
-                  controller.isOnline.value
-                      ? Icons.wifi_rounded
-                      : Icons.wifi_off_rounded,
-                  color: Colors.white,
-                  size: 18,
-                ),
-        ),
-      ),
+    return FadeTransition(
+      opacity: widget.animate ? Tween<double>(begin: 0.3, end: 1).animate(_c) : const AlwaysStoppedAnimation(1),
+      child: Container(width: 8, height: 8, decoration: BoxDecoration(color: widget.color, shape: BoxShape.circle)),
     );
   }
 }

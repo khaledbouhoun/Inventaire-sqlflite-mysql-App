@@ -95,7 +95,7 @@ class Dialogfun {
       icon: Container(
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
-          color: Colors.white.withOpacity(0.2),
+          color: Colors.white.withValues(alpha: 0.2),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Icon(config.icon, color: Colors.white, size: 24),
@@ -128,7 +128,7 @@ class Dialogfun {
     return await showDialog(
       context: context,
       barrierDismissible: false,
-      barrierColor: Colors.black.withOpacity(0.6),
+      barrierColor: Colors.black.withValues(alpha: 0.6),
       builder: (BuildContext context) {
         return Dialog(
           backgroundColor: Colors.transparent,
@@ -162,10 +162,10 @@ class Dialogfun {
                       Container(
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.2),
+                          color: Colors.white.withValues(alpha: 0.2),
                           borderRadius: BorderRadius.circular(20),
                           border: Border.all(
-                            color: Colors.white.withOpacity(0.3),
+                            color: Colors.white.withValues(alpha: 0.3),
                             width: 2,
                           ),
                         ),
@@ -274,7 +274,7 @@ class Dialogfun {
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
-          shadowColor: Color(0xFF4CAF50).withOpacity(0.3),
+          shadowColor: Color(0xFF4CAF50).withValues(alpha: 0.3),
         );
       case DialogType.error:
         return DialogConfig(
@@ -284,7 +284,7 @@ class Dialogfun {
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
-          shadowColor: Color(0xFFE53E3E).withOpacity(0.3),
+          shadowColor: Color(0xFFE53E3E).withValues(alpha: 0.3),
         );
       case DialogType.warning:
         return DialogConfig(
@@ -294,7 +294,7 @@ class Dialogfun {
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
-          shadowColor: Color(0xFFFF9800).withOpacity(0.3),
+          shadowColor: Color(0xFFFF9800).withValues(alpha: 0.3),
         );
       case DialogType.info:
         return DialogConfig(
@@ -304,7 +304,7 @@ class Dialogfun {
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
-          shadowColor: Color(0xFF2196F3).withOpacity(0.3),
+          shadowColor: Color(0xFF2196F3).withValues(alpha: 0.3),
         );
     }
   }
@@ -316,28 +316,28 @@ class Dialogfun {
           icon: Icons.check_circle,
           backgroundColor: Color(0xFF4CAF50),
           borderColor: Color(0xFF45A049),
-          shadowColor: Color(0xFF4CAF50).withOpacity(0.3),
+          shadowColor: Color(0xFF4CAF50).withValues(alpha: 0.3),
         );
       case SnackType.error:
         return SnackConfig(
           icon: Icons.error,
           backgroundColor: Color(0xFFE53E3E),
           borderColor: Color(0xFFD53F8C),
-          shadowColor: Color(0xFFE53E3E).withOpacity(0.3),
+          shadowColor: Color(0xFFE53E3E).withValues(alpha: 0.3),
         );
       case SnackType.warning:
         return SnackConfig(
           icon: Icons.warning,
           backgroundColor: Color(0xFFFF9800),
           borderColor: Color(0xFFFF5722),
-          shadowColor: Color(0xFFFF9800).withOpacity(0.3),
+          shadowColor: Color(0xFFFF9800).withValues(alpha: 0.3),
         );
       case SnackType.info:
         return SnackConfig(
           icon: Icons.info,
           backgroundColor: Color(0xFF2196F3),
           borderColor: Color(0xFF1976D2),
-          shadowColor: Color(0xFF2196F3).withOpacity(0.3),
+          shadowColor: Color(0xFF2196F3).withValues(alpha: 0.3),
         );
     }
   }

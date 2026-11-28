@@ -40,9 +40,7 @@ class Invontaie {
     invPrdNo = json['inv_prd_no'];
     invPrdNom = json['inv_prd_nom'];
     invExp = json['inv_exp'];
-    invDate = json['inv_date'] != null
-        ? DateTime.parse(json['inv_date'])
-        : null;
+    invDate = json['inv_date'] != null ? DateTime.parse(json['inv_date']) : null;
     invQte = (json['inv_qte'] as num).toDouble();
     isUploaded = 1; // Default to uploaded for server data
   }

@@ -80,9 +80,9 @@ class AppController extends GetxController {
   Future<bool> hasInternet() async {
     try {
       final response = await http
-          .get(Uri.parse('https://inventaire.zakawatt.dz/api/test'))
+          .get(Uri.parse(AppLink.test), headers: Crud.headers)
           .timeout(const Duration(seconds: 3));
-      return response.statusCode == 200 ? true : false;
+      return response.statusCode == 200;
     } catch (e) {
       print('No internet via HTTP: $e');
       return false;

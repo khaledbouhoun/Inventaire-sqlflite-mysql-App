@@ -7,15 +7,19 @@ import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 
 class Crud {
-  // TODO: replace with the real key (same value as X-API-KEY in the Laravel .env)
   static const String _apiKey = 'ca8ea85e2847ea83f65b0dd8c96c7a42cb39dde4a47c1785a9834e7a22cfc7e1';
+  static const Map<String, String> headers = {
+    'Content-Type': 'application/json',
+    'Accept': 'application/json',
+    'X-API-KEY': _apiKey,
+  };
 
   Future<Response> post(String linkurl, Map<String, dynamic> data) async {
     if (await checkInternet()) {
       try {
         var response = await http.post(
           Uri.parse(linkurl),
-          headers: {'Content-Type': 'application/json', 'Accept': 'application/json', 'X-API-KEY': _apiKey},
+          headers: headers,
           body: jsonEncode(data),
         );
         print("Response status code: ${response.statusCode}");
@@ -41,7 +45,7 @@ class Crud {
       try {
         var response = await http.get(
           Uri.parse(linkurl),
-          headers: {'Content-Type': 'application/json', 'Accept': 'application/json', 'X-API-KEY': _apiKey},
+          headers: headers,
         );
         print("Response status code: ${response.statusCode}");
         print("Response body: ${response.body}");

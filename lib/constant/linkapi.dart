@@ -2,8 +2,8 @@ class AppLink {
   // ===============================
   // Base server URL
   // ===============================
-  static const String server = "http://127.0.0.1:8000/api";
-  // static const String server = "https://inventaire.zakawatt.dz/api";
+  // static const String server = "http://127.0.0.1:8000/api";
+  static const String server = "https://inventaire.zakawatt.dz/api";
   //
   // ===============================
   // Test Endpoint
