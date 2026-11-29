@@ -42,7 +42,8 @@ class Invontaie {
     invExp = json['inv_exp'];
     invDate = json['inv_date'] != null ? DateTime.parse(json['inv_date']) : null;
     invQte = (json['inv_qte'] as num).toDouble();
-    isUploaded = 1; // Default to uploaded for server data
+    // SQLite rows carry is_uploaded; server payloads don't (=> already uploaded).
+    isUploaded = json['is_uploaded'] is num ? (json['is_uploaded'] as num).toInt() : 1;
   }
 
   Map<String, dynamic> toJson() {

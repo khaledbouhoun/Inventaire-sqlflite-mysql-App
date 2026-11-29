@@ -31,10 +31,19 @@ class DBHelper {
     // 2. Open the database
     return await openDatabase(
       path,
-      version: 1,
+      version: 2,
       onConfigure: _onConfigure, // Essential for Foreign Keys
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
     );
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      try {
+        await db.execute('ALTER TABLE products ADD COLUMN prd_qte REAL');
+      } catch (_) {}
+    }
   }
 
   // Enable Foreign Keys every time DB is opened
@@ -49,6 +58,7 @@ class DBHelper {
         prd_no TEXT PRIMARY KEY,
         prd_nom TEXT,
         prd_qr TEXT,
+        prd_qte REAL,
         uploaded INTEGER DEFAULT 0
       )
     ''');
@@ -93,42 +103,32 @@ class DBHelper {
 
   Future<List<GestQr>> insertAllGestqr(List<GestQr> gestQrs) async {
     final db = await database;
-    final batch = db.batch();
+    String key(Object? lemp, Object? usr, Object? no) => '$lemp|$usr|$no';
 
-    // --- 1. Incoming composite keys ---
-    final incomingKeys = gestQrs.map((g) => [g.gqrLempNo, g.gqrUsrNo, g.gqrNo]).toList();
-
-    // --- 2. Local existing keys ---
-    final result = await db.query('gestqr', columns: ['gqr_lemp_no', 'gqr_usr_no', 'gqr_no']);
-    final localKeys = result.map((e) => [e['gqr_lemp_no'] as int, e['gqr_usr_no'] as int, e['gqr_no'] as int]).toList();
-
-    // --- 3. Keys to delete ---
-    final toDelete = localKeys
-        .where(
-          (localKey) => !incomingKeys.any(
-            (incKey) => incKey[0] == localKey[0] && incKey[1] == localKey[1] && incKey[2] == localKey[2],
-          ),
-        )
-        .toList();
-
-    // --- 4. Upsert incoming gestQrs ---
-    for (var g in gestQrs) {
-      batch.insert(
-        'gestqr',
-        g.toJson(), // make sure gqr_date is a string
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-    }
-
-    // --- 5. Delete missing gestQrs ---
-    for (var key in toDelete) {
-      batch.delete('gestqr', where: 'gqr_lemp_no = ? AND gqr_usr_no = ? AND gqr_no = ?', whereArgs: key);
-    }
-
-    // --- 6. Commit ---
     try {
-      await batch.commit(noResult: true);
-      print("✅ Gestqr Synced: ${gestQrs.length} upserted, ${toDelete.length} deleted.");
+      var deleted = 0;
+      await db.transaction((txn) async {
+        // O(1) lookups via a Set of composite keys (was O(N×M) with .any()).
+        final incomingKeys = {for (final g in gestQrs) key(g.gqrLempNo, g.gqrUsrNo, g.gqrNo)};
+        final local = await txn.query('gestqr', columns: ['gqr_lemp_no', 'gqr_usr_no', 'gqr_no']);
+
+        final batch = txn.batch();
+        for (final g in gestQrs) {
+          batch.insert('gestqr', g.toJson(), conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+        for (final e in local) {
+          if (!incomingKeys.contains(key(e['gqr_lemp_no'], e['gqr_usr_no'], e['gqr_no']))) {
+            batch.delete(
+              'gestqr',
+              where: 'gqr_lemp_no = ? AND gqr_usr_no = ? AND gqr_no = ?',
+              whereArgs: [e['gqr_lemp_no'], e['gqr_usr_no'], e['gqr_no']],
+            );
+            deleted++;
+          }
+        }
+        await batch.commit(noResult: true);
+      });
+      print("✅ Gestqr Synced: ${gestQrs.length} upserted, $deleted deleted.");
       return gestQrs;
     } catch (e) {
       print("❌ Batch sync failed: $e");
@@ -162,41 +162,40 @@ class DBHelper {
 
   Future<List<Product>> insertAllProducts(List<Product> products) async {
     final db = await database;
-    final batch = db.batch();
 
-    // --- 1. Incoming IDs ---
-    final incomingNos = products.map((p) => p.prdNo!).toSet();
-
-    // --- 2. Local existing IDs (fast version) ---
-    final result = await db.query('products', columns: ['prd_no']);
-    final localNos = result.map((e) => e['prd_no'] as String).toList();
-
-    // --- 3. IDs to delete ---
-    final toDelete = localNos.where((id) => !incomingNos.contains(id)).toList();
-
-    // --- 4. Upsert incoming products ---
-    for (var p in products) {
-      batch.insert(
-        'products',
-        p.toJson(), // MUST NOT contain DateTime directly!!
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-    }
-
-    // --- 5. Delete missing products ---
-    if (toDelete.isNotEmpty) {
-      final placeholders = List.generate(toDelete.length, (_) => '?').join(',');
-      batch.delete('products', where: 'prd_no IN ($placeholders)', whereArgs: toDelete);
-    }
-
-    // --- 6. Commit ---
     try {
-      await batch.commit(noResult: true);
-      print("✅ Products Synced: ${products.length} upserted, ${toDelete.length} deleted.");
+      var deleted = 0;
+      await db.transaction((txn) async {
+        final incomingNos = {for (final p in products) p.prdNo!};
+        final local = await txn.query('products', columns: ['prd_no']);
+        final toDelete = [
+          for (final e in local)
+            if (!incomingNos.contains(e['prd_no'] as String)) e['prd_no'] as String,
+        ];
+        deleted = toDelete.length;
+
+        final batch = txn.batch();
+        for (final p in products) {
+          batch.insert('products', p.toJson(), conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+        _batchDeleteIn(batch, 'products', 'prd_no', toDelete);
+        await batch.commit(noResult: true);
+      });
+      print("✅ Products Synced: ${products.length} upserted, $deleted deleted.");
       return products;
     } catch (e) {
       print("❌ Batch sync failed: $e");
       return [];
+    }
+  }
+
+  /// Deletes `column IN (...)` in chunks to stay under SQLite's bound-variable limit.
+  void _batchDeleteIn(Batch batch, String table, String column, List<Object> ids) {
+    const chunk = 500;
+    for (var i = 0; i < ids.length; i += chunk) {
+      final part = ids.sublist(i, i + chunk > ids.length ? ids.length : i + chunk);
+      final placeholders = List.filled(part.length, '?').join(',');
+      batch.delete(table, where: '$column IN ($placeholders)', whereArgs: part);
     }
   }
 
@@ -225,37 +224,33 @@ class DBHelper {
 
   Future<List<Invontaie>> insertAllInvontaie(List<Invontaie> invontaies) async {
     final db = await database;
-    final batch = db.batch();
 
-    // --- 1. Incoming IDs ---
-    final incomingNos = invontaies.map((p) => p.invNo!).toSet();
-
-    // --- 2. Local existing IDs (fast version) ---
-    final result = await db.query('invontaie', columns: ['inv_no']);
-    final localNos = result.map((e) => e['inv_no'] as int).toList();
-
-    // --- 3. IDs to delete ---
-    final toDelete = localNos.where((id) => !incomingNos.contains(id)).toList();
-
-    // --- 4. Upsert incoming products ---
-    for (var p in invontaies) {
-      batch.insert(
-        'invontaie',
-        p.toJson(), // MUST NOT contain DateTime directly!!
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-    }
-
-    // --- 5. Delete missing products ---
-    if (toDelete.isNotEmpty) {
-      final placeholders = List.generate(toDelete.length, (_) => '?').join(',');
-      batch.delete('invontaie', where: 'inv_no IN ($placeholders)', whereArgs: toDelete);
-    }
-
-    // --- 6. Commit ---
     try {
-      await batch.commit(noResult: true);
-      print("✅ Invontaies Synced: ${invontaies.length} upserted, ${toDelete.length} deleted.");
+      var deleted = 0;
+      await db.transaction((txn) async {
+        final incomingNos = {for (final p in invontaies) p.invNo!};
+        final local = await txn.query('invontaie', columns: ['inv_no', 'is_uploaded']);
+        // Local rows not yet uploaded must never be overwritten or deleted by a server sync.
+        final pendingNos = {
+          for (final e in local)
+            if (e['is_uploaded'] == 0) e['inv_no'] as int,
+        };
+        final toDelete = <Object>[
+          for (final e in local)
+            if (!incomingNos.contains(e['inv_no'] as int) && !pendingNos.contains(e['inv_no'] as int))
+              e['inv_no'] as int,
+        ];
+        deleted = toDelete.length;
+
+        final batch = txn.batch();
+        for (final p in invontaies) {
+          if (pendingNos.contains(p.invNo)) continue;
+          batch.insert('invontaie', p.toJson(), conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+        _batchDeleteIn(batch, 'invontaie', 'inv_no', toDelete);
+        await batch.commit(noResult: true);
+      });
+      print("✅ Invontaies Synced: ${invontaies.length} upserted, $deleted deleted.");
       return invontaies;
     } catch (e) {
       print("❌ Batch sync failed: $e");

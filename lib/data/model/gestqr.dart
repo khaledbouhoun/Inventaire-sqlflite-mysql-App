@@ -14,7 +14,7 @@ class GestQr {
     gqrUsrNo = json['gqr_usr_no'];
     gqrPrdNo = json['gqr_prd_no'];
     gqrDate = DateTime.parse(json['gqr_date']);
-    isUploaded = gqrNo == null ? 0 : 1;
+    isUploaded = json['is_uploaded'] is num ? (json['is_uploaded'] as num).toInt() : (gqrNo == null ? 0 : 1);
   }
 
   Map<String, dynamic> toJson() {
