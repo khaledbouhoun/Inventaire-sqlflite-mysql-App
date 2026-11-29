@@ -9,7 +9,7 @@ import 'package:invontaire_local/constant/linkapi.dart';
 import 'package:invontaire_local/controoler/app_controller.dart';
 
 class Crud {
-  static const String _apiKey = 'ca8ea85e2847ea83f65b0dd8c96c7a42cb39dde4a47c1785a9834e7a22cfc7e1';
+  static const String _apiKey = String.fromEnvironment('API_KEY');
   static const Map<String, String> headers = {
     'Content-Type': 'application/json',
     'Accept': 'application/json',
