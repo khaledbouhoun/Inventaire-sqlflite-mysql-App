@@ -75,7 +75,7 @@ class QrController extends GetxController {
   // LOADING ALL PRODUCTS
   // ----------------------------------------------------------
 
-  void _loadProducts() {
+  Future<void> _loadProducts() async {
     isLoading.value = true;
 
     products.assignAll(homeController.products);
@@ -87,6 +87,18 @@ class QrController extends GetxController {
     loadMore(); // first 500 only
 
     isLoading.value = false;
+
+    if (appController.isOnline.value) {
+      await homeController.fetchArticles();
+      products.assignAll(homeController.products);
+      if (searchQuery.value.trim().isEmpty) {
+        fullResults.assignAll(products);
+        resetPagination();
+        loadMore();
+      } else {
+        performOptimizedSearch();
+      }
+    }
   }
 
   // ----------------------------------------------------------
@@ -182,24 +194,23 @@ class QrController extends GetxController {
         homeController.user!.usrLemp!,
       );
       if (success) {
-        _showSuccessSnackbar("QR generation enregistré local success");
+        _showSuccessSnackbar("QR généré et enregistré localement");
       } else {
-        _showErrorSnackbar("Error QR generation local");
+        _showErrorSnackbar("Erreur lors de la génération locale du QR");
       }
 
       _updateProductInLists(prod);
+      await appController.refreshPendingCounts();
 
       await Future.delayed(const Duration(milliseconds: 500));
       selectedProduct.value = null;
 
-      if (success && appController.isOnline.value) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          appController.syncPendingData();
-        });
+      if (success && await appController.verifyOnline()) {
+        await appController.syncPendingData();
       }
     } catch (e) {
       print("Error generating QR: $e");
-      _dialogfun.showSnackError("Error", "Error QR generation: $e");
+      _dialogfun.showSnackError("Erreur", "Erreur de génération du QR : $e");
     } finally {
       processingProductId.value = '';
     }

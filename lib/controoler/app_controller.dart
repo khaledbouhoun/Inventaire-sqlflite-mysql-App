@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -6,10 +8,13 @@ import 'package:invontaire_local/class/crud.dart';
 import 'package:invontaire_local/constant/linkapi.dart';
 import 'package:invontaire_local/data/db_helper.dart';
 import 'package:invontaire_local/fonctions/dialog.dart';
+import 'package:invontaire_local/view/widget/ui_kit.dart';
 
-class AppController extends GetxController {
+class AppController extends GetxController with WidgetsBindingObserver {
   final Connectivity _connectivity = Connectivity();
   late DBHelper dbHelper;
+  final Completer<void> _dbReady = Completer<void>();
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
   RxBool isOnline = true.obs;
   RxBool isUploading = false.obs;
   RxInt countProducts = 0.obs;
@@ -22,15 +27,34 @@ class AppController extends GetxController {
   @override
   void onInit() {
     super.onInit();
+    WidgetsBinding.instance.addObserver(this);
     _initDB();
     _initConnectivityListener();
+  }
+
+  @override
+  void onClose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _connectivitySub?.cancel();
+    super.onClose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      refreshPendingCounts();
+      verifyOnline();
+    }
   }
 
   /// ------------------- Initialize Database -------------------
   Future<void> _initDB() async {
     dbHelper = DBHelper();
     await dbHelper.database;
-    print("Database opened");
+    if (!_dbReady.isCompleted) _dbReady.complete();
+    debugPrint("Database opened");
+
+    await refreshPendingCounts();
 
     // Defer sync until the widget tree is ready (context is available)
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -39,93 +63,115 @@ class AppController extends GetxController {
     });
   }
 
-  /// ------------------- Connectivity Listener -------------------
-  void _initConnectivityListener() async {
-    // Initial check
-    var status = await _connectivity.checkConnectivity();
-    final internet = await hasInternet();
-    _updateConnectivityStatus(status, internet);
-
-    // Listen to connectivity changes
-    _connectivity.onConnectivityChanged.listen((status) async {
-      final internet = await hasInternet();
-      _updateConnectivityStatus(status, internet);
-    });
-  }
-
-  void _updateConnectivityStatus(List<ConnectivityResult> status, bool internet) async {
-    // Check if connected to a network
-    bool connectedToNetwork =
-        status.contains(ConnectivityResult.wifi) ||
-        status.contains(ConnectivityResult.ethernet) ||
-        status.contains(ConnectivityResult.mobile);
-
-    bool nowOnline = connectedToNetwork && internet;
-
-    if (isOnline.value != nowOnline) {
-      isOnline.value = nowOnline;
-      print('Connectivity changed: $nowOnline');
-
-      if (nowOnline) {
-        // Only sync if truly online
-        await syncPendingData();
-        await syncPendingInvontaies();
-      } else {
-        print('Offline mode: sync paused.');
-      }
+  /// ------------------- Pending counters (always from SQLite, works offline) -------------------
+  Future<void> refreshPendingCounts() async {
+    try {
+      await _dbReady.future;
+      final pendingInv = await dbHelper.getPendingInvontaies();
+      final pendingQr = await dbHelper.getPendingGestQr();
+      countInvontaies.value = pendingInv.length;
+      countGestQr.value = pendingQr.length;
+    } catch (e) {
+      debugPrint('refreshPendingCounts error: $e');
     }
   }
+
+  /// ------------------- Connectivity Listener -------------------
+  Future<void> _initConnectivityListener() async {
+    final status = await _connectivity.checkConnectivity();
+    await _updateConnectivityStatus(status);
+
+    _connectivitySub = _connectivity.onConnectivityChanged.listen(_updateConnectivityStatus);
+  }
+
+  bool _hasNetwork(List<ConnectivityResult> status) {
+    // Any interface other than `none` (wifi, ethernet, mobile, vpn, other...) counts as a network.
+    return !(status.isEmpty || status.every((s) => s == ConnectivityResult.none));
+  }
+
+  Future<void> _updateConnectivityStatus(List<ConnectivityResult> status) async {
+    if (!_hasNetwork(status)) {
+      // No network at all: go offline immediately, no HTTP probe needed.
+      _setOnline(false);
+      return;
+    }
+    _setOnline(await hasInternet());
+  }
+
+  /// Applies a new online state; triggers a sync when coming back online.
+  void _setOnline(bool nowOnline) {
+    if (isOnline.value == nowOnline) return;
+    isOnline.value = nowOnline;
+    debugPrint('Connectivity changed: $nowOnline');
+    if (nowOnline) {
+      syncPendingData().then((_) => syncPendingInvontaies());
+    } else {
+      debugPrint('Offline mode: sync paused.');
+    }
+  }
+
+  /// Re-checks real connectivity (network + HTTP) and updates [isOnline].
+  Future<bool> verifyOnline() async {
+    final status = await _connectivity.checkConnectivity();
+    final online = _hasNetwork(status) && await hasInternet();
+    _setOnline(online);
+    return online;
+  }
+
+  /// To be called when a server request succeeds (server proven reachable).
+  void markOnline() => _setOnline(true);
+
+  /// To be called when an HTTP request fails or times out.
+  void markOffline() => _setOnline(false);
 
   /// ------------------- Check Internet via HTTP -------------------
   Future<bool> hasInternet() async {
     try {
-      final response = await http
-          .get(Uri.parse(AppLink.test), headers: Crud.headers)
-          .timeout(const Duration(seconds: 3));
+      final response = await http.get(Uri.parse(AppLink.test), headers: Crud.headers).timeout(const Duration(seconds: 5));
       return response.statusCode == 200;
     } catch (e) {
-      print('No internet via HTTP: $e');
+      debugPrint('No internet via HTTP: $e');
       return false;
     }
   }
 
   /// ------------------- Sync Pending Data -------------------
   Future<void> syncPendingData() async {
-    if (isUploading.value || !isOnline.value || !await hasInternet()) return;
-    isUploading.value = true;
-
+    if (isUploading.value || !isOnline.value) {
+      await refreshPendingCounts();
+      return;
+    }
     try {
-      int countProducts = await _syncPendingProducts();
-      int countGestQr = await _syncPendingGestQr();
+      if (!await hasInternet()) {
+        markOffline();
+        return;
+      }
+      isUploading.value = true;
 
-      // Only attempt to show snackbars if we have a valid context with Overlay
-      // This check is safe because Dialogfun.showSnackSuccess now has internal validation
-      if (countProducts > 0 || countGestQr > 0) {
+      final int uploadedProducts = await _syncPendingProducts();
+      final int uploadedGestQr = await _syncPendingGestQr();
+
+      if (uploadedProducts > 0 || uploadedGestQr > 0) {
         dialogfun.showSnackSuccess(
-          "Sync Complete",
-          "Uploaded $countProducts products, $countGestQr gestQr successfully.",
+          "Synchronisation terminée",
+          "Synchronisation réussie : ${formatFrNumber(uploadedProducts)} produit(s), ${formatFrNumber(uploadedGestQr)} QR envoyé(s).",
         );
       } else {
-        print('No pending data to upload.');
+        debugPrint('No pending data to upload.');
       }
     } catch (e) {
-      print("Sync error: $e");
+      debugPrint("Sync error: $e");
     } finally {
       isUploading.value = false;
+      await refreshPendingCounts();
     }
   }
 
   Future<int> _syncPendingProducts() async {
     final pendingProducts = await dbHelper.getPendingProducts();
-
-    if (pendingProducts.isEmpty) {
-      print('No pending products to upload.');
-      return 0;
-    }
+    if (pendingProducts.isEmpty) return 0;
 
     int successCount = 0;
-
-    // Use batch upload if possible (for large datasets)
     for (var product in pendingProducts) {
       try {
         final prdNo = product.prdNo;
@@ -134,28 +180,22 @@ class AppController extends GetxController {
         final response = await crud.post("${AppLink.products}/$prdNo", {'prd_qr': product.prdQr});
 
         if (response.statusCode == 200 || response.statusCode == 201) {
-          print('Uploaded product ${product.prdNo} successfully.');
           await dbHelper.markProductAsUploaded(prdNo);
           successCount++;
         }
       } catch (e) {
-        print('Failed to upload product ${product.prdNo}: $e');
+        debugPrint('Failed to upload product ${product.prdNo}: $e');
+        if (!await verifyOnline()) break;
       }
     }
     return successCount;
   }
 
   Future<int> _syncPendingGestQr() async {
-    countGestQr.value = 0;
     final pendingGestQr = await dbHelper.getPendingGestQr();
+    if (pendingGestQr.isEmpty) return 0;
 
-    if (pendingGestQr.isEmpty) {
-      print('No pending gestQr to upload.');
-      return 0;
-    }
     int successCount = 0;
-
-    countGestQr.value = pendingGestQr.length;
     for (var gestQr in pendingGestQr) {
       try {
         final response = await crud.post(AppLink.gestqr, {
@@ -167,31 +207,33 @@ class AppController extends GetxController {
         });
 
         if (response.statusCode == 200 || response.statusCode == 201) {
-          print('Uploaded gestQr ${gestQr.gqrNo} successfully.');
-          countGestQr.value -= await dbHelper.markGestQrAsUploaded(gestQr);
+          await dbHelper.markGestQrAsUploaded(gestQr);
           successCount++;
+          await refreshPendingCounts();
         }
       } catch (e) {
-        print('Failed to upload gestQr ${gestQr.gqrNo}: $e');
+        debugPrint('Failed to upload gestQr ${gestQr.gqrNo}: $e');
+        if (!await verifyOnline()) break;
       }
     }
     return successCount;
   }
 
-  Future<void> syncPendingInvontaies() async {
-    if (isUploading.value || !isOnline.value || !await hasInternet()) return;
-    isUploading.value = true;
-    countInvontaies.value = 0;
-
+  /// Uploads pending inventory rows. Returns how many were accepted (HTTP 200/201).
+  Future<int> syncPendingInvontaies() async {
+    if (isUploading.value || !isOnline.value) {
+      await refreshPendingCounts();
+      return 0;
+    }
+    int uploaded = 0;
     try {
-      final pendingInvontaies = await dbHelper.getPendingInvontaies();
-      countInvontaies.value = pendingInvontaies.length;
-
-      if (pendingInvontaies.isEmpty) {
-        print('No pending invontaies to upload.');
-        return;
+      if (!await hasInternet()) {
+        markOffline();
+        return 0;
       }
+      isUploading.value = true;
 
+      final pendingInvontaies = await dbHelper.getPendingInvontaies();
       for (var invontaie in pendingInvontaies) {
         try {
           final response = await crud.post(AppLink.invontaies, {
@@ -204,25 +246,23 @@ class AppController extends GetxController {
             'inv_date': invontaie.invDate?.toIso8601String() ?? DateTime.now().toIso8601String(),
           });
 
-          if (response.statusCode == 200 || response.statusCode == 201) {
-            print('Uploaded invontaie ${invontaie.invNo} successfully.');
-            if (invontaie.invNo != null) {
-              final updated = await dbHelper.markInvontaieAsUploaded(invontaie.invNo!);
-              countInvontaies.value = (countInvontaies.value - updated).clamp(0, pendingInvontaies.length);
-            } else {
-              continue;
-            }
+          if ((response.statusCode == 200 || response.statusCode == 201) && invontaie.invNo != null) {
+            await dbHelper.markInvontaieAsUploaded(invontaie.invNo!);
+            uploaded++;
+            await refreshPendingCounts();
           }
         } catch (e) {
-          print('Failed to upload invontaie ${invontaie.invNo}: $e');
-          continue;
+          debugPrint('Failed to upload invontaie ${invontaie.invNo}: $e');
+          if (!await verifyOnline()) break;
         }
       }
     } catch (e) {
-      print('Failed to upload invontaies: $e');
+      debugPrint('Failed to upload invontaies: $e');
     } finally {
       isUploading.value = false;
+      await refreshPendingCounts();
     }
+    return uploaded;
   }
 
   Map<String, String> removeQtyFromName(String name) {

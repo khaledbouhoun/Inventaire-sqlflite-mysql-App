@@ -108,6 +108,7 @@ class LoginController extends GetxController {
         final response = await crud.post(AppLink.login, loginData);
 
         if (response.statusCode == 200) {
+          appController.markOnline();
           // Login successful. The server responded with user data and maybe a token.
           // Assuming response.body is a Map<String, dynamic> containing the logged-in User data.
 

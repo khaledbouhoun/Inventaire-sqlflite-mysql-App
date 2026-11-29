@@ -3,6 +3,16 @@ import 'package:get/get.dart';
 import 'package:invontaire_local/constant/app_theme.dart';
 import 'package:invontaire_local/constant/color.dart';
 import 'package:invontaire_local/controoler/app_controller.dart';
+import 'package:invontaire_local/controoler/home_controller.dart';
+import 'package:invontaire_local/view/widget/ui_kit.dart';
+
+/// Forces a connectivity re-check; refreshes Home data when back online.
+Future<void> _recheck(AppController c) async {
+  final online = await c.verifyOnline();
+  if (online && Get.isRegistered<HomeController>()) {
+    await Get.find<HomeController>().onRefresh();
+  }
+}
 
 enum _SyncState { uploading, online, offline }
 
@@ -50,7 +60,10 @@ class OnlineLoginWidget extends StatelessWidget {
             const SizedBox(width: 8),
             Icon(st.icon, size: 18, color: st.fg),
             const SizedBox(width: 6),
-            Text(st.label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: st.fg)),
+            Text(
+              st.label,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: st.fg),
+            ),
           ],
         ),
       );
@@ -71,20 +84,23 @@ class OnlineWidget extends StatelessWidget {
       return Padding(
         padding: const EdgeInsets.only(right: 12),
         child: Center(
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-            decoration: BoxDecoration(color: st.bg, borderRadius: BorderRadius.circular(AppRadius.pill)),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _Dot(color: st.fg, animate: controller.isUploading.value),
-                const SizedBox(width: 6),
-                Text(st.label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: st.fg)),
-                if (pending > 0) ...[
+          child: GestureDetector(
+            onTap: () => _recheck(controller),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(color: st.bg, borderRadius: BorderRadius.circular(AppRadius.pill)),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _Dot(color: st.fg, animate: controller.isUploading.value),
                   const SizedBox(width: 6),
-                  _CountBubble(count: pending, color: st.fg),
+                  Text(
+                    st.label,
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: st.fg),
+                  ),
+                  if (pending > 0) ...[const SizedBox(width: 6), _CountBubble(count: pending, color: st.fg)],
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -110,24 +126,27 @@ class MiniOnlineWidget extends StatelessWidget {
         padding: const EdgeInsets.only(right: 12),
         child: Tooltip(
           message: st.label,
-          child: Container(
-            height: 44,
-            constraints: const BoxConstraints(minWidth: 44),
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(color: st.bg, borderRadius: BorderRadius.circular(AppRadius.pill)),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(st.icon, size: 20, color: st.fg),
-                if (state == _SyncState.uploading) ...[
-                  const SizedBox(width: 6),
-                  Text(
-                    '$n',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: st.fg, fontFeatures: AppText.tabular),
-                  ),
+          child: GestureDetector(
+            onTap: () => _recheck(controller),
+            child: Container(
+              height: 44,
+              constraints: const BoxConstraints(minWidth: 44),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(color: st.bg, borderRadius: BorderRadius.circular(AppRadius.pill)),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(st.icon, size: 20, color: st.fg),
+                  if (state == _SyncState.uploading) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      formatFrNumber(n),
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: st.fg, fontFeatures: AppText.tabular),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -147,7 +166,7 @@ class _CountBubble extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
       decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(AppRadius.pill)),
       child: Text(
-        '$count',
+        formatFrNumber(count),
         style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white, fontFeatures: AppText.tabular),
       ),
     );
@@ -193,7 +212,11 @@ class _DotState extends State<_Dot> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) {
     return FadeTransition(
       opacity: widget.animate ? Tween<double>(begin: 0.3, end: 1).animate(_c) : const AlwaysStoppedAnimation(1),
-      child: Container(width: 8, height: 8, decoration: BoxDecoration(color: widget.color, shape: BoxShape.circle)),
+      child: Container(
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(color: widget.color, shape: BoxShape.circle),
+      ),
     );
   }
 }

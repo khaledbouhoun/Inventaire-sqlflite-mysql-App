@@ -125,6 +125,7 @@ class HomeController extends GetxController {
   }
 
   Future<void> onRefresh() async {
+    await appController.verifyOnline();
     if (appController.isOnline.value) {
       isLoading.value = true;
       await fetchArticles();
@@ -143,13 +144,13 @@ class HomeController extends GetxController {
     // Create fresh controller
     Get.put(InvontaireController());
 
-    Get.to(() => const Invontaire());
+    Get.to(() => const Invontaire())?.then((_) => appController.refreshPendingCounts());
   }
 
   void goToQrCodeSettings() {
     print("goToQrCodeSettings");
     try {
-      Get.to(() => QrPage());
+      Get.to(() => QrPage())?.then((_) => appController.refreshPendingCounts());
     } catch (e) {
       print(e);
     }

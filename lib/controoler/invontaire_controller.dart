@@ -73,7 +73,7 @@ class InvontaireController extends GetxController {
 
       await fetchInvontaires();
     } catch (e) {
-      _showErrorSnackbar('Failed to initialize: $e');
+      _showErrorSnackbar('Échec de l\'initialisation : $e');
     }
   }
 
@@ -101,7 +101,7 @@ class InvontaireController extends GetxController {
       await _loadLocalInventory();
 
       // Sync with server if online
-      if (_appController.isOnline.value) {
+      if (_appController.isOnline.value && await _appController.verifyOnline()) {
         await _syncWithServer();
       } else {
         debugPrint("Offline mode: Using local inventory data");
@@ -110,6 +110,7 @@ class InvontaireController extends GetxController {
       // Sort, clean and enrich data
       _sortAndCleanInventory();
       _enrichInventoryWithProductNames();
+      await _appController.refreshPendingCounts();
     } catch (e) {
       debugPrint("Error fetching inventory: $e");
     } finally {
@@ -175,6 +176,7 @@ class InvontaireController extends GetxController {
       }
     } catch (e) {
       debugPrint("Error syncing with server: $e");
+      _appController.markOffline();
     }
   }
 
@@ -220,26 +222,40 @@ class InvontaireController extends GetxController {
         // Update the local list immediately without fetching
         await _updateLocalList(localId);
 
-        _showSuccessSnackbar("Item saved successfully");
+        _showSuccessSnackbar("Article enregistré avec succès");
 
-        // Sync to server in background if online
-        if (_appController.isOnline.value) {
-          _appController.syncPendingInvontaies();
-        }
-
+        // Row is pending (is_uploaded = 0) until the server confirms it.
+        await _appController.refreshPendingCounts();
         clearSelection();
+        _syncAndRefreshStatus();
 
         // Force UI update
         update();
       } else {
-        _showErrorSnackbar("Failed to save item locally");
+        _showErrorSnackbar("Échec de l'enregistrement local de l'article");
       }
     } catch (e) {
-      _showErrorSnackbar("Error saving: $e");
+      _showErrorSnackbar("Erreur lors de l'enregistrement : $e");
     } finally {
       isSaving.value = false;
       update();
     }
+  }
+
+  /// Uploads pending rows when really online, then refreshes the badges from SQLite.
+  Future<void> _syncAndRefreshStatus() async {
+    if (!await _appController.verifyOnline()) return;
+    final uploaded = await _appController.syncPendingInvontaies();
+    if (uploaded > 0) await _refreshUploadFlags();
+  }
+
+  /// Re-reads is_uploaded from SQLite for every row of the in-memory list.
+  Future<void> _refreshUploadFlags() async {
+    final pending = (await _appController.dbHelper.getPendingInvontaies()).map((e) => e.invNo).toSet();
+    for (final item in inventaireDetaileList) {
+      item.isUploaded = pending.contains(item.invNo) ? 0 : 1;
+    }
+    inventaireDetaileList.refresh();
   }
 
   /// Updates the local inventory list with the saved item
@@ -439,7 +455,7 @@ class InvontaireController extends GetxController {
         if (product != null) {
           selectArticle(product);
         } else {
-          _showErrorSnackbar("Product not found for QR: $result");
+          _showErrorSnackbar("Aucun article trouvé pour le QR : $result");
         }
       }
     } catch (e) {

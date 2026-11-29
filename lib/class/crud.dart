@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
+import 'package:invontaire_local/constant/linkapi.dart';
+import 'package:invontaire_local/controoler/app_controller.dart';
 
 class Crud {
   static const String _apiKey = 'ca8ea85e2847ea83f65b0dd8c96c7a42cb39dde4a47c1785a9834e7a22cfc7e1';
@@ -17,18 +19,15 @@ class Crud {
   Future<Response> post(String linkurl, Map<String, dynamic> data) async {
     if (await checkInternet()) {
       try {
-        var response = await http.post(
-          Uri.parse(linkurl),
-          headers: headers,
-          body: jsonEncode(data),
-        );
+        var response = await http.post(Uri.parse(linkurl), headers: headers, body: jsonEncode(data));
         print("Response status code: ${response.statusCode}");
-        print("Response body: ${response.body}");
+        print("Response body length: ${response.body.length}");
         print("Request URL: $linkurl");
         if (response.statusCode == 401) {
           debugPrint('❌ API Key rejected or unauthorized. Check X-API-KEY header.');
         }
 
+        _reportReachable(response.statusCode);
         return Response(statusCode: response.statusCode, body: jsonDecode(response.body));
       } catch (e) {
         print("Error in POST request: $e");
@@ -40,21 +39,24 @@ class Crud {
     }
   }
 
+  /// Large bodies are JSON-decoded on a background isolate so the UI thread
+  /// doesn't freeze while syncing big lists.
+  static Future<dynamic> _decode(String body) =>
+      body.length > 64 * 1024 ? Isolate.run(() => jsonDecode(body)) : Future.value(jsonDecode(body));
+
   Future<Response> get(String linkurl) async {
     if (await checkInternet()) {
       try {
-        var response = await http.get(
-          Uri.parse(linkurl),
-          headers: headers,
-        );
+        var response = await http.get(Uri.parse(linkurl), headers: headers);
         print("Response status code: ${response.statusCode}");
-        print("Response body: ${response.body}");
+        print("Response body length: ${response.body.length}");
         print("Request URL: $linkurl");
         if (response.statusCode == 401) {
           debugPrint('❌ API Key rejected or unauthorized. Check X-API-KEY header.');
         }
 
-        return Response(statusCode: response.statusCode, body: jsonDecode(response.body));
+        _reportReachable(response.statusCode);
+        return Response(statusCode: response.statusCode, body: await _decode(response.body));
       } catch (e) {
         print("Error in GET request: $e");
         throw Exception('Server exception: $e');
@@ -65,16 +67,24 @@ class Crud {
     }
   }
 
+  /// A 200/201 proves the server is reachable: make sure the app shows online.
+  void _reportReachable(int statusCode) {
+    if ((statusCode == 200 || statusCode == 201) && Get.isRegistered<AppController>()) {
+      Get.find<AppController>().markOnline();
+    }
+  }
+
   Future<bool> checkInternet() async {
+    // Probe our own server (works on a local network without internet access).
     try {
-      var result = await InternetAddress.lookup("google.com");
-      if (result.isNotEmpty && result[0].rawAddress.isNotEmpty) {
-        return true;
-      }
-    } on SocketException catch (_) {
-      print("Error in checkInternet: ");
+      final response = await http.get(Uri.parse(AppLink.test), headers: headers).timeout(const Duration(seconds: 5));
+      final ok = response.statusCode == 200;
+      if (!ok && Get.isRegistered<AppController>()) Get.find<AppController>().markOffline();
+      return ok;
+    } catch (e) {
+      debugPrint("Server unreachable in checkInternet: $e");
+      if (Get.isRegistered<AppController>()) Get.find<AppController>().markOffline();
       return false;
     }
-    return false;
   }
 }
