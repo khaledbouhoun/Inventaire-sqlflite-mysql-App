@@ -57,7 +57,7 @@ class Invontaire extends GetView<InvontaireController> {
                   return const AppCard(
                     child: EmptyState(
                       icon: Icons.inventory_2_outlined,
-                      title: 'List is empty',
+                      title: 'La liste est vide',
                       subtitle: 'Scannez un QR ou recherchez un article pour commencer',
                     ),
                   );
@@ -68,7 +68,7 @@ class Invontaire extends GetView<InvontaireController> {
                     Padding(
                       padding: const EdgeInsets.only(left: 4, bottom: 10),
                       child: Text(
-                        'SAISIES (${controller.inventaireDetaileList.length})',
+                        'SAISIES (${formatFrNumber(controller.inventaireDetaileList.length)})',
                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColor.textMuted, letterSpacing: 1),
                       ),
                     ),
@@ -148,7 +148,7 @@ class _BottomActions extends StatelessWidget {
                   alignment: Alignment.center,
                   decoration: BoxDecoration(color: AppColor.black, borderRadius: BorderRadius.circular(AppRadius.field)),
                   child: Text(
-                    controller.inventaireDetaileList.length.toString(),
+                    formatFrNumber(controller.inventaireDetaileList.length),
                     style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800, fontFeatures: AppText.tabular),
                   ),
                 ),
@@ -241,7 +241,7 @@ class _QuantityInputField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final result = controller.formatNumber(controller.calculate(controller.quantityController.text));
+    final result = formatFrNumber(controller.calculate(controller.quantityController.text));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -286,7 +286,7 @@ class _QuantityInputField extends StatelessWidget {
 
     if (!decimalExpressionRegex.hasMatch(value)) {
       return 'Veuillez entrer un nombre ou une expression valide utilisant +, -, et * '
-          '(e.g., 123.5, 5*10-3, 45.2+56)';
+          '(ex. : 123.5, 5*10-3, 45.2+56)';
     }
 
     return null;

@@ -7,9 +7,9 @@ import 'package:invontaire_local/view/screen/login.dart';
 Future<bool> alertExitApp() {
   Get.defaultDialog(
     backgroundColor: AppColor.background,
-    title: "الخروج",
+    title: "Quitter",
     titleStyle: const TextStyle(color: AppColor.redColor, fontWeight: FontWeight.bold),
-    middleText: "هل تريد الخروج من التطبيق",
+    middleText: "Voulez-vous quitter l'application ?",
     middleTextStyle: const TextStyle(color: AppColor.redColor, fontWeight: FontWeight.bold, fontSize: 16),
     actions: [
       ElevatedButton(
@@ -25,7 +25,7 @@ Future<bool> alertExitApp() {
         onPressed: () {
           Get.offAll(() => Login());
         },
-        child: const Text("لا", style: TextStyle(fontSize: 20, color: AppColor.redColor)),
+        child: const Text("Non", style: TextStyle(fontSize: 20, color: AppColor.redColor)),
       ),
       ElevatedButton(
         style: ButtonStyle(
@@ -40,7 +40,7 @@ Future<bool> alertExitApp() {
         onPressed: () {
           exit(0);
         },
-        child: const Text("نعم", style: TextStyle(fontSize: 20, color: AppColor.white)),
+        child: const Text("Oui", style: TextStyle(fontSize: 20, color: AppColor.white)),
       ),
     ],
   );

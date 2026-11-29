@@ -24,7 +24,7 @@ class QrPage extends StatelessWidget {
         leading: AppBackButton(onPressed: () => Get.back()),
         leadingWidth: 60,
         title: AppBarTitle(
-          title: 'QR Code Generator',
+          title: 'Générateur de QR Code',
           subtitle: 'L\'emplacement : ${controller.homeController.user?.usrLempNom ?? ''}',
         ),
         actions: [MiniOnlineWidget(count: controller.appController.countGestQr)],
@@ -48,7 +48,7 @@ class QrPage extends StatelessWidget {
               child: Row(
                 children: [
                   Text(
-                    'PRODUITS (${controller.fullResults.length})',
+                    'PRODUITS (${formatFrNumber(controller.fullResults.length)})',
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColor.textMuted, letterSpacing: 1),
                   ),
                 ],
@@ -183,7 +183,8 @@ class _SelectionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasQr = (item.prdQr ?? '').isNotEmpty;
-    final qty = qtyFromDesignation(item.prdNom);
+    final rawQty = qtyFromDesignation(item.prdNom);
+    final qty = item.prdQte != null ? formatFrNumber(item.prdQte) : (rawQty == null ? null : formatFrNumber(num.tryParse(rawQty) ?? 0));
 
     return Container(
       decoration: BoxDecoration(

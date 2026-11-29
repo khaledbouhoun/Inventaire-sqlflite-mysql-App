@@ -31,13 +31,13 @@ class Home extends StatelessWidget {
                 itemBuilder: (context) => const [
                   PopupMenuItem(
                     value: 'refresh',
-                    child: ListTile(leading: Icon(Icons.refresh_rounded), title: Text('Refresh'), contentPadding: EdgeInsets.zero),
+                    child: ListTile(leading: Icon(Icons.refresh_rounded), title: Text('Actualiser'), contentPadding: EdgeInsets.zero),
                   ),
                   PopupMenuItem(
                     value: 'logout',
                     child: ListTile(
                       leading: Icon(Icons.logout_rounded, color: AppColor.danger),
-                      title: Text('Logout', style: TextStyle(color: AppColor.danger)),
+                      title: Text('Déconnexion', style: TextStyle(color: AppColor.danger)),
                       contentPadding: EdgeInsets.zero,
                     ),
                   ),
@@ -235,7 +235,7 @@ class _Stat extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('$value', style: AppText.number.copyWith(color: color)),
+          Text(formatFrNumber(value), style: AppText.number.copyWith(color: color)),
           Text(label, style: AppText.muted.copyWith(fontSize: 12), overflow: TextOverflow.ellipsis),
         ],
       ),

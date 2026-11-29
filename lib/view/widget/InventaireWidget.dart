@@ -47,7 +47,7 @@ class InventaireWidget extends StatelessWidget {
                   decoration: BoxDecoration(color: AppColor.primarySoft, borderRadius: BorderRadius.circular(12)),
                   child: Column(
                     children: [
-                      Text(qte.toStringAsFixed(qte % 1 == 0 ? 0 : 2), style: AppText.number.copyWith(color: AppColor.primaryDark, fontSize: 20)),
+                      Text(formatFrNumber(qte), style: AppText.number.copyWith(color: AppColor.primaryDark, fontSize: 20)),
                       const Text('Pcs', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColor.textMuted)),
                     ],
                   ),

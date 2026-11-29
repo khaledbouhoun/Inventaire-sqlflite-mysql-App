@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:invontaire_local/constant/app_theme.dart';
 import 'package:invontaire_local/constant/color.dart';
 
@@ -10,6 +11,14 @@ String cleanDesignation(String? name) => (name ?? '').replaceAll(_qtySuffix, '')
 
 /// Display-only: the quantity carried in the "/ Qte X" suffix, or null.
 String? qtyFromDesignation(String? name) => _qtySuffix.firstMatch(name ?? '')?.group(1);
+
+final NumberFormat _frNumber = NumberFormat('#,##0.##', 'fr_FR');
+
+/// French number display: `10 000`, `1 250,5` (plain space separator, no trailing zeros).
+String formatFrNumber(num? value) {
+  if (value == null) return '0';
+  return _frNumber.format(value).replaceAll('\u00A0', ' ').replaceAll('\u202F', ' ');
+}
 
 /// White surface with a 1px slate border and 16px corners.
 class AppCard extends StatelessWidget {
