@@ -1,5 +1,5 @@
 name: invontaire_local
-description: "A new Flutter project."
+description: "Offline-first inventory and QR labelling app (Flutter, SQLite, REST sync)."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -37,12 +37,9 @@ dependencies:
   cupertino_icons: ^1.0.8
   get: ^4.7.2
   http: ^1.5.0
-  crypto: ^3.0.6
   shared_preferences: ^2.5.3
-  animated_custom_dropdown: ^3.1.1
   intl: ^0.20.2
   qr_flutter: ^4.1.0
-  image: ^4.5.4
   printing: ^5.14.2
   pdf: ^3.11.3
   sqflite: ^2.4.2
