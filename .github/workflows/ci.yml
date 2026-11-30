@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      # Infos (avoid_print, file_names) are reported but do not fail the build.
+      - run: flutter analyze --no-fatal-infos
+      - name: Run tests (if any)
+        run: if ls test/*_test.dart >/dev/null 2>&1; then flutter test; else echo "No tests yet"; fi
