@@ -24,7 +24,7 @@ class QrPage extends StatelessWidget {
         leading: AppBackButton(onPressed: () => Get.back()),
         leadingWidth: 60,
         title: AppBarTitle(
-          title: 'Générateur de QR Code',
+          title: 'Génération Code Qr',
           subtitle: 'L\'emplacement : ${controller.homeController.user?.usrLempNom ?? ''}',
         ),
         actions: [MiniOnlineWidget(count: controller.appController.countGestQr)],
@@ -34,7 +34,9 @@ class QrPage extends StatelessWidget {
           return const Center(child: CircularProgressIndicator(strokeWidth: 2.5));
         }
         if (controller.products.isEmpty) {
-          return const Center(child: EmptyState(icon: Icons.inventory_2_outlined, title: 'La liste est vide'));
+          return const Center(
+            child: EmptyState(icon: Icons.inventory_2_outlined, title: 'La liste est vide'),
+          );
         }
 
         return Column(
@@ -49,7 +51,12 @@ class QrPage extends StatelessWidget {
                 children: [
                   Text(
                     'PRODUITS (${formatFrNumber(controller.fullResults.length)})',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColor.textMuted, letterSpacing: 1),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: AppColor.textMuted,
+                      letterSpacing: 1,
+                    ),
                   ),
                 ],
               ),
@@ -61,11 +68,14 @@ class QrPage extends StatelessWidget {
                 itemCount: controller.visibleResults.length,
                 itemBuilder: (context, index) {
                   final item = controller.visibleResults[index];
-                  return Obx(
-                    () => ProductWidget(
-                      item: item,
-                      selected: controller.selectedProduct.value?.prdNo == item.prdNo,
-                      onTap: () => controller.selectProduct(item),
+                  return KeyedSubtree(
+                    key: item.prdNo == controller.scrollTargetPrdNo ? controller.scrollTargetKey : ValueKey(item.prdNo),
+                    child: Obx(
+                      () => ProductWidget(
+                        item: item,
+                        selected: controller.selectedProduct.value?.prdNo == item.prdNo,
+                        onTap: () => controller.selectProduct(item),
+                      ),
                     ),
                   );
                 },
@@ -88,7 +98,9 @@ class QrPage extends StatelessWidget {
       return ProductWidget(
         item: item,
         onTap: onTap,
-        trailingWidget: isProcessing ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2)) : null,
+        trailingWidget: isProcessing
+            ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
+            : null,
       );
     });
   }
@@ -119,14 +131,19 @@ class QrPage extends StatelessWidget {
                     autofocus: true,
                     controller: controller.searchController,
                     onChanged: controller.onSearchChanged,
-                    decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: "Code / Désignation"),
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search_rounded),
+                      hintText: "Code / Désignation",
+                    ),
                   ),
                 ),
                 const SizedBox(height: 12),
                 Expanded(
                   child: Obx(() {
                     if (controller.fullResults.isEmpty) {
-                      return const Center(child: EmptyState(icon: Icons.search_off_rounded, title: 'Aucun produit trouvé'));
+                      return const Center(
+                        child: EmptyState(icon: Icons.search_off_rounded, title: 'Aucun produit trouvé'),
+                      );
                     }
                     return ListView.builder(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -167,7 +184,9 @@ class _SearchLauncher extends StatelessWidget {
         children: [
           Icon(Icons.search_rounded, color: AppColor.textMuted),
           SizedBox(width: 12),
-          Expanded(child: Text('Chercher — code / désignation', style: TextStyle(color: AppColor.grey, fontSize: 15))),
+          Expanded(
+            child: Text('Chercher — code / désignation', style: TextStyle(color: AppColor.grey, fontSize: 15)),
+          ),
         ],
       ),
     );
@@ -184,13 +203,17 @@ class _SelectionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final hasQr = (item.prdQr ?? '').isNotEmpty;
     final rawQty = qtyFromDesignation(item.prdNom);
-    final qty = item.prdQte != null ? formatFrNumber(item.prdQte) : (rawQty == null ? null : formatFrNumber(num.tryParse(rawQty) ?? 0));
+    final qty = item.prdQte != null
+        ? formatFrNumber(item.prdQte)
+        : (rawQty == null ? null : formatFrNumber(num.tryParse(rawQty) ?? 0));
 
     return Container(
       decoration: BoxDecoration(
         color: AppColor.surface,
         border: const Border(top: BorderSide(color: AppColor.border)),
-        boxShadow: [BoxShadow(color: AppColor.black.withValues(alpha: 0.06), blurRadius: 16, offset: const Offset(0, -4))],
+        boxShadow: [
+          BoxShadow(color: AppColor.black.withValues(alpha: 0.06), blurRadius: 16, offset: const Offset(0, -4)),
+        ],
       ),
       child: SafeArea(
         top: false,
@@ -209,7 +232,12 @@ class _SelectionBar extends StatelessWidget {
                       children: [
                         CodeBadge(item.prdNo ?? 'N/A'),
                         const SizedBox(height: 6),
-                        Text(cleanDesignation(item.prdNom), style: AppText.heading, maxLines: 2, overflow: TextOverflow.ellipsis),
+                        Text(
+                          cleanDesignation(item.prdNom),
+                          style: AppText.heading,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ],
                     ),
                   ),
@@ -242,7 +270,11 @@ class _SelectionBar extends StatelessWidget {
                   return FilledButton.icon(
                     onPressed: busy ? null : controller.generateQrForProduct,
                     icon: busy
-                        ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                          )
                         : const Icon(Icons.qr_code_2_rounded),
                     label: const Text('Générer QR'),
                   );

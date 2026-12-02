@@ -27,6 +27,10 @@ class QrController extends GetxController {
   final Rx<Product?> selectedProduct = Rx<Product?>(null);
   final RxString processingProductId = "".obs;
 
+  /// Key attached to the row of [scrollTargetPrdNo] so we can scroll to it.
+  final GlobalKey scrollTargetKey = GlobalKey();
+  String? scrollTargetPrdNo;
+
   final int pageSize = 500;
   int currentPage = 1;
 
@@ -63,12 +67,12 @@ class QrController extends GetxController {
   }
 
   void loadMore() {
-    final end = currentPage * pageSize;
+    // Nothing more to show once every matched item is visible.
+    if (visibleResults.length >= fullResults.length && currentPage > 1) return;
 
-    if (end <= products.length) {
-      visibleResults.assignAll(products.take(end).toList());
-      currentPage++;
-    }
+    final end = currentPage * pageSize;
+    visibleResults.assignAll(fullResults.take(end).toList());
+    currentPage++;
   }
 
   // ----------------------------------------------------------
@@ -201,6 +205,7 @@ class QrController extends GetxController {
 
       _updateProductInLists(prod);
       await appController.refreshPendingCounts();
+      await scrollToProduct(prod.prdNo);
 
       await Future.delayed(const Duration(milliseconds: 500));
       selectedProduct.value = null;
@@ -216,6 +221,44 @@ class QrController extends GetxController {
     }
   }
 
+  /// Smoothly scrolls the main list to [prdNo]. If the row is far away (not
+  /// built yet), jumps near its estimated position first, then animates the
+  /// last few pixels, so there is no long laggy animation.
+  Future<void> scrollToProduct(String? prdNo) async {
+    if (prdNo == null) return;
+    var index = visibleResults.indexWhere((p) => p.prdNo == prdNo);
+    if (index == -1) {
+      // Not in the loaded page yet: load pages until it is.
+      while (index == -1 && visibleResults.length < fullResults.length) {
+        loadMore();
+        index = visibleResults.indexWhere((p) => p.prdNo == prdNo);
+      }
+      if (index == -1) return;
+    }
+
+    scrollTargetPrdNo = prdNo;
+    visibleResults.refresh(); // rebuild so the key lands on the right row
+    await WidgetsBinding.instance.endOfFrame;
+    if (!scrollController.hasClients) return;
+
+    if (scrollTargetKey.currentContext == null) {
+      final pos = scrollController.position;
+      final avgItem = (pos.maxScrollExtent + pos.viewportDimension) / visibleResults.length;
+      final estimate = (index * avgItem - pos.viewportDimension / 3).clamp(0.0, pos.maxScrollExtent);
+      scrollController.jumpTo(estimate);
+      await WidgetsBinding.instance.endOfFrame;
+    }
+
+    final ctx = scrollTargetKey.currentContext;
+    if (ctx == null || !ctx.mounted) return;
+    await Scrollable.ensureVisible(
+      ctx,
+      alignment: 0.3,
+      duration: const Duration(milliseconds: 350),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
   // update everywhere (products • fullResults • visibleResults)
   void _updateProductInLists(Product product) {
     int a = products.indexWhere((p) => p.prdNo == product.prdNo);
@@ -224,8 +267,8 @@ class QrController extends GetxController {
     int b = fullResults.indexWhere((p) => p.prdNo == product.prdNo);
     if (b != -1) fullResults[b] = product;
 
-    // int c = visibleResults.indexWhere((p) => p.prdNo == product.prdNo);
-    // if (c != -1) visibleResults[c] = product;
+    int c = visibleResults.indexWhere((p) => p.prdNo == product.prdNo);
+    if (c != -1) visibleResults[c] = product;
 
     products.refresh();
     fullResults.refresh();

@@ -21,7 +21,7 @@ class Invontaire extends GetView<InvontaireController> {
         leading: AppBackButton(onPressed: () => Get.back()),
         leadingWidth: 60,
         title: AppBarTitle(
-          title: 'Inventaire',
+          title: 'Liste Inventaire',
           subtitle: '${controller.user?.usrLempNom ?? ''} / ${controller.user?.usrPntgNom ?? ''}',
         ),
         actions: [MiniOnlineWidget(count: controller.appController.countInvontaies)],
@@ -48,7 +48,10 @@ class Invontaire extends GetView<InvontaireController> {
             children: [
               Obx(() {
                 if (controller.selectedArticle.value != null) {
-                  return Padding(padding: const EdgeInsets.only(bottom: 20), child: _SelectedArticleCard(controller: controller));
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 20),
+                    child: _SelectedArticleCard(controller: controller),
+                  );
                 }
                 return const SizedBox.shrink();
               }),
@@ -69,7 +72,12 @@ class Invontaire extends GetView<InvontaireController> {
                       padding: const EdgeInsets.only(left: 4, bottom: 10),
                       child: Text(
                         'SAISIES (${formatFrNumber(controller.inventaireDetaileList.length)})',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColor.textMuted, letterSpacing: 1),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: AppColor.textMuted,
+                          letterSpacing: 1,
+                        ),
                       ),
                     ),
                     ListView.builder(
@@ -146,10 +154,18 @@ class _BottomActions extends StatelessWidget {
                   constraints: const BoxConstraints(minWidth: 52),
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   alignment: Alignment.center,
-                  decoration: BoxDecoration(color: AppColor.black, borderRadius: BorderRadius.circular(AppRadius.field)),
+                  decoration: BoxDecoration(
+                    color: AppColor.black,
+                    borderRadius: BorderRadius.circular(AppRadius.field),
+                  ),
                   child: Text(
                     formatFrNumber(controller.inventaireDetaileList.length),
-                    style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800, fontFeatures: AppText.tabular),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: AppText.tabular,
+                    ),
                   ),
                 ),
               ),
@@ -177,7 +193,9 @@ class _SelectedArticleCard extends StatelessWidget {
         color: AppColor.surface,
         borderRadius: BorderRadius.circular(AppRadius.card),
         border: Border.all(color: AppColor.primaryColor, width: 1.5),
-        boxShadow: [BoxShadow(color: AppColor.primaryColor.withValues(alpha: 0.12), blurRadius: 20, offset: const Offset(0, 8))],
+        boxShadow: [
+          BoxShadow(color: AppColor.primaryColor.withValues(alpha: 0.12), blurRadius: 20, offset: const Offset(0, 8)),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -220,7 +238,11 @@ class _SelectedArticleCard extends StatelessWidget {
                         }
                       },
                 icon: controller.isSaving.value
-                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                      )
                     : const Icon(Icons.save_rounded),
                 label: const Text('Enregistrer'),
               ),
@@ -254,7 +276,12 @@ class _QuantityInputField extends StatelessWidget {
             controller.formState.currentState!.validate();
           },
           inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d+\-*.]'))],
-          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColor.black, fontFeatures: AppText.tabular),
+          style: const TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
+            color: AppColor.black,
+            fontFeatures: AppText.tabular,
+          ),
           decoration: const InputDecoration(
             labelText: 'Quantité',
             hintText: 'ex: 25*5-3+4…',
@@ -267,7 +294,10 @@ class _QuantityInputField extends StatelessWidget {
           decoration: BoxDecoration(color: AppColor.primarySoft, borderRadius: BorderRadius.circular(AppRadius.field)),
           child: Row(
             children: [
-              const Text('Total', style: TextStyle(fontWeight: FontWeight.w700, color: AppColor.primaryDark)),
+              const Text(
+                'Total',
+                style: TextStyle(fontWeight: FontWeight.w700, color: AppColor.primaryDark),
+              ),
               const Spacer(),
               Text(result, style: AppText.number.copyWith(color: AppColor.primaryDark, fontSize: 20)),
             ],
@@ -318,7 +348,10 @@ class _SearchDialog extends StatelessWidget {
               child: TextField(
                 autofocus: true,
                 onChanged: controller.filterProducts,
-                decoration: const InputDecoration(hintText: 'Code / Désignation', prefixIcon: Icon(Icons.search_rounded)),
+                decoration: const InputDecoration(
+                  hintText: 'Code / Désignation',
+                  prefixIcon: Icon(Icons.search_rounded),
+                ),
               ),
             ),
             const SizedBox(height: 12),
@@ -375,7 +408,12 @@ class _SearchResultItem extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if ((article.prdNo ?? '').isNotEmpty) ...[CodeBadge(article.prdNo!), const SizedBox(height: 6)],
-                  Text(cleanDesignation(article.prdNom), style: AppText.body.copyWith(fontWeight: FontWeight.w600), maxLines: 3, overflow: TextOverflow.ellipsis),
+                  Text(
+                    cleanDesignation(article.prdNom),
+                    style: AppText.body.copyWith(fontWeight: FontWeight.w600),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ],
               ),
             ),

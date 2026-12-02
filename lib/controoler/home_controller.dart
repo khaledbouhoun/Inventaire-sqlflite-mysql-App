@@ -66,19 +66,14 @@ class HomeController extends GetxController {
       print("🔗 GestQR URL   : ${AppLink.gestqr}/$lemp/$usr");
 
       // Fetch both requests simultaneously (faster)
-      final responses = await Future.wait([
-        crud.get(AppLink.products),
-        crud.get("${AppLink.gestqr}/$lemp/$usr"),
-      ]);
+      final responses = await Future.wait([crud.get(AppLink.products), crud.get("${AppLink.gestqr}/$lemp/$usr")]);
 
       final responseProducts = responses[0];
       final responseGestqr = responses[1];
 
       // Parse products
       if (responseProducts.statusCode == 200 && responseProducts.body is List) {
-        products = (responseProducts.body as List)
-            .map((e) => Product.fromJson(e))
-            .toList();
+        products = (responseProducts.body as List).map((e) => Product.fromJson(e)).toList();
       } else {
         products = [];
         print("⚠ No products received from API");
@@ -86,9 +81,7 @@ class HomeController extends GetxController {
 
       // Parse gestqr
       if (responseGestqr.statusCode == 200 && responseGestqr.body is List) {
-        gestQr = (responseGestqr.body as List)
-            .map((e) => GestQr.fromJson(e))
-            .toList();
+        gestQr = (responseGestqr.body as List).map((e) => GestQr.fromJson(e)).toList();
       } else {
         gestQr = [];
         print("⚠ No GestQR received from API");
@@ -116,9 +109,7 @@ class HomeController extends GetxController {
       await appController.dbHelper.insertAllProducts(products);
       products = await appController.dbHelper.getAllProducts();
 
-      print(
-        '✅ Loaded ${products.length} filtered products from local database',
-      );
+      print('✅ Loaded ${products.length} filtered products from local database');
 
       update();
     }
