@@ -157,7 +157,9 @@ class AppController extends GetxController with WidgetsBindingObserver {
   /// ------------------- Check Internet via HTTP -------------------
   Future<bool> hasInternet() async {
     try {
-      final response = await http.get(Uri.parse(AppLink.test), headers: Crud.headers).timeout(const Duration(seconds: 5));
+      final response = await http
+          .get(Uri.parse(AppLink.test), headers: Crud.headers)
+          .timeout(const Duration(seconds: 5));
       return response.statusCode == 200;
     } catch (e) {
       debugPrint('No internet via HTTP: $e');
