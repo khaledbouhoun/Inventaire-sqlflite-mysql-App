@@ -15,6 +15,14 @@ class AppController extends GetxController with WidgetsBindingObserver {
   late DBHelper dbHelper;
   final Completer<void> _dbReady = Completer<void>();
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
+
+  /// Re-probes the server while offline. The OS only emits a connectivity event
+  /// when a network interface changes, so if the first probe fails transiently
+  /// (e.g. right after a fresh install, before the system has finished granting
+  /// the new app network access) nothing else would ever flip us back online.
+  Timer? _retryTimer;
+  int _retryAttempt = 0;
+  static const List<int> _retryBackoffSeconds = [2, 4, 8, 15, 30];
   RxBool isOnline = true.obs;
   RxBool isUploading = false.obs;
   RxInt countProducts = 0.obs;
@@ -36,6 +44,7 @@ class AppController extends GetxController with WidgetsBindingObserver {
   void onClose() {
     WidgetsBinding.instance.removeObserver(this);
     _connectivitySub?.cancel();
+    _retryTimer?.cancel();
     super.onClose();
   }
 
@@ -100,6 +109,11 @@ class AppController extends GetxController with WidgetsBindingObserver {
 
   /// Applies a new online state; triggers a sync when coming back online.
   void _setOnline(bool nowOnline) {
+    if (nowOnline) {
+      _cancelRetry();
+    } else {
+      _scheduleRetry();
+    }
     if (isOnline.value == nowOnline) return;
     isOnline.value = nowOnline;
     debugPrint('Connectivity changed: $nowOnline');
@@ -108,6 +122,22 @@ class AppController extends GetxController with WidgetsBindingObserver {
     } else {
       debugPrint('Offline mode: sync paused.');
     }
+  }
+
+  void _scheduleRetry() {
+    if (_retryTimer?.isActive ?? false) return;
+    final secs = _retryBackoffSeconds[_retryAttempt.clamp(0, _retryBackoffSeconds.length - 1)];
+    _retryAttempt++;
+    _retryTimer = Timer(Duration(seconds: secs), () {
+      _retryTimer = null;
+      verifyOnline(); // reschedules itself via _setOnline(false) if still offline
+    });
+  }
+
+  void _cancelRetry() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _retryAttempt = 0;
   }
 
   /// Re-checks real connectivity (network + HTTP) and updates [isOnline].

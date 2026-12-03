@@ -35,14 +35,25 @@ class LoginController extends GetxController {
   // --- NEW: Define the server-side login API link ---
   // static const String loginApiLink = "";
 
+  Worker? _onlineWorker;
+  bool _fetchingUsers = false;
+
   @override
   void onInit() {
     super.onInit();
+    // If the first fetch fails (server not reachable yet on first launch), load
+    // the list as soon as connectivity is confirmed instead of waiting for a
+    // manual pull-to-refresh.
+    _onlineWorker = ever<bool>(appController.isOnline, (online) {
+      if (online && users.isEmpty) fetchUsers();
+    });
     fetchUsers();
   }
 
   // Fetch users for selection (Name/ID only)
   Future<void> fetchUsers() async {
+    if (_fetchingUsers) return;
+    _fetchingUsers = true;
     print("Fetching users for login...");
     try {
       isLoading.value = true;
@@ -75,6 +86,7 @@ class LoginController extends GetxController {
       debugPrint('Error fetching users: $e');
     } finally {
       isLoading.value = false;
+      _fetchingUsers = false;
     }
   }
 
@@ -144,6 +156,7 @@ class LoginController extends GetxController {
 
   @override
   void onClose() {
+    _onlineWorker?.dispose();
     passwordController.dispose();
     super.onClose();
   }
