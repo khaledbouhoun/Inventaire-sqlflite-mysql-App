@@ -1,0 +1,247 @@
+// Pre-deployment audit scenarios. Tests named "GAP:" assert the CURRENT
+// behaviour of a known weakness (documented in the audit report).
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:invontaire_local/class/crud.dart';
+import 'package:invontaire_local/data/model/user_model.dart';
+import 'package:invontaire_local/sync/inventory_editor.dart';
+import 'package:invontaire_local/sync/sync_models.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'helpers/fake_server.dart';
+import 'helpers/test_env.dart';
+
+final emp = User(usrNo: 7, usrNom: 'employe', usrLemp: 1, usrPntg: 1);
+final other = User(usrNo: 8, usrNom: 'autre', usrLemp: 1, usrPntg: 1);
+const key = '1|1|7|P1';
+
+Future<void> count(Device d, String prd, num q, {User? user}) =>
+    saveInventoryCount(db: d.db, user: user ?? emp, prdNo: prd, exp: '$q', qte: q.toDouble());
+
+void main() {
+  late FakeServer server;
+  setUp(() {
+    server = FakeServer()
+      ..addProduct('P1', 'Produit 1')
+      ..addProduct('P2', 'Produit 2');
+  });
+
+  /// Both phones hold the synchronized line at rev 1, then go offline.
+  Future<(Device, Device)> twoPhonesOnSharedLine() async {
+    final a = await Device.create(server);
+    final b = await Device.create(server);
+    await count(a, 'P1', 10);
+    await a.sync.requestSync();
+    await b.sync.refreshInventory(usrNo: 7, lempNo: 1, pntgNo: 1);
+    expect((await b.db.getAllInvontaies()).single.invRev, 1);
+    a.api.offline = true;
+    b.api.offline = true;
+    await count(a, 'P1', 20);
+    await count(b, 'P1', 30);
+    a.api.offline = false;
+    b.api.offline = false;
+    return (a, b);
+  }
+
+  for (final aFirst in [true, false]) {
+    test('1+2. two phones offline, ${aFirst ? 'A then B' : 'B then A'}: first wins, second keeps its value as a conflict', () async {
+      final (a, b) = await twoPhonesOnSharedLine();
+      final first = aFirst ? a : b, second = aFirst ? b : a;
+      final firstQte = aFirst ? 20.0 : 30.0, secondQte = aFirst ? 30.0 : 20.0;
+
+      await first.sync.requestSync();
+      await second.sync.requestSync();
+
+      expect(server.inventory[key]!['inv_qte'], firstQte, reason: 'second phone did not overwrite');
+      expect(server.inventory.length, 1);
+      final c = (await second.db.getFailedInvontaies()).single;
+      expect(c.syncErrorCode, SyncErrorCode.conflict);
+      expect(c.invQte, secondQte, reason: 'local quantity preserved');
+      expect(c.invServerQte, firstQte, reason: 'server version stored beside it');
+      expect(c.invServerRev, 2);
+      expect((await first.db.getSyncCounts()).unsynced, 0);
+
+      // Retrying without a decision never overwrites the server.
+      await second.sync.requestSync(force: true);
+      expect(server.inventory[key]!['inv_qte'], firstQte);
+    });
+  }
+
+  test('3. "keep mine" based on an outdated snapshot conflicts again with the newest server value', () async {
+    final (a, b) = await twoPhonesOnSharedLine();
+    await a.sync.requestSync(); // 20, rev 2
+    await b.sync.requestSync(); // conflict, snapshot rev 2
+    final snapshot = (await b.db.getFailedInvontaies()).single;
+    await count(a, 'P1', 25);
+    await a.sync.requestSync(); // rev 3
+
+    await b.db.resolveConflictKeepLocal(snapshot);
+    await b.sync.requestSync();
+    expect(server.inventory[key]!['inv_qte'], 25, reason: 'decision made on rev 2 cannot overwrite rev 3');
+    final again = (await b.db.getFailedInvontaies()).single;
+    expect(again.invQte, 30);
+    expect(again.invServerQte, 25);
+  });
+
+  test('3b. "keep mine" on the current snapshot wins, and A cannot then overwrite it offline', () async {
+    final (a, b) = await twoPhonesOnSharedLine();
+    await a.sync.requestSync();
+    await b.sync.requestSync();
+    await b.db.resolveConflictKeepLocal((await b.db.getFailedInvontaies()).single);
+    await b.sync.requestSync();
+    expect(server.inventory[key]!['inv_qte'], 30);
+    expect((await b.db.getSyncCounts()).unsynced, 0);
+
+    await count(a, 'P1', 21); // A still based on rev 2
+    await a.sync.requestSync();
+    expect(server.inventory[key]!['inv_qte'], 30);
+    expect((await a.db.getFailedInvontaies()).single.invServerQte, 30);
+  });
+
+  test('3c. after "take server", a later edit uploads normally (no stuck conflict)', () async {
+    final (a, b) = await twoPhonesOnSharedLine();
+    await a.sync.requestSync();
+    await b.sync.requestSync();
+    await b.db.resolveConflictTakeServer((await b.db.getFailedInvontaies()).single);
+    expect((await b.db.getAllInvontaies()).single.invQte, 20);
+    await count(b, 'P1', 31);
+    await b.sync.requestSync();
+    expect(server.inventory[key]!['inv_qte'], 31);
+    expect((await b.db.getSyncCounts()).unsynced, 0);
+  });
+
+  test('3d. editing a line in conflict keeps the conflict until the employee decides', () async {
+    final (a, b) = await twoPhonesOnSharedLine();
+    await a.sync.requestSync();
+    await b.sync.requestSync();
+    await count(b, 'P1', 33);
+    await b.sync.requestSync(force: true);
+    final c = (await b.db.getFailedInvontaies()).single;
+    expect(c.invQte, 33);
+    expect(c.syncErrorCode, SyncErrorCode.conflict);
+    expect(server.inventory[key]!['inv_qte'], 20);
+  });
+
+  test('4. answer lost, then edited again before the retry: server ends with the newest value, one line', () async {
+    final d = await Device.create(server);
+    await count(d, 'P1', 4);
+    d.api.loseAnswerOf.add('uploadInventory');
+    await d.sync.requestSync(); // cr1 applied, answer lost
+    await count(d, 'P1', 6); // cr2
+    await d.sync.requestSync();
+    await d.sync.requestSync();
+    expect(server.inventory.length, 1);
+    expect(server.inventory[key]!['inv_qte'], 6);
+    expect(server.inventory[key]!['inv_client_rev'], 2);
+    expect((await d.db.getSyncCounts()).unsynced, 0);
+  });
+
+  test('4b. a 200 already_applied for an OLDER edit never marks the newer local edit synced', () async {
+    final d = await Device.create(server);
+    await count(d, 'P1', 4);
+    await d.sync.requestSync();
+    await count(d, 'P1', 5); // cr2 pending
+    final line = (await d.db.getPendingInvontaies()).single;
+    // A stale ack for cr1 arrives (e.g. duplicated retry): conditional mark.
+    final marked = await d.db.markInvontaieSynced(line.invNo!, sentClientRev: 1, serverRev: 1);
+    expect(marked, isFalse);
+    expect((await d.db.getPendingInvontaies()).single.invQte, 5);
+  });
+
+  test('5. pending + conflict rows survive logout, account switch and the other employee\'s refreshes', () async {
+    final (a, b) = await twoPhonesOnSharedLine();
+    await a.sync.requestSync();
+    await b.sync.requestSync(); // b: conflict for employee 7
+    await count(b, 'P2', 9); // pending for employee 7
+    b.api.offline = true;
+    await b.sync.flushBeforeLeaving(); // logout with pending data (kept)
+    b.api.offline = false;
+
+    // Employee 8 logs in on phone B and refreshes their own context.
+    await b.sync.refreshInventory(usrNo: 8, lempNo: 1, pntgNo: 1);
+    await b.sync.refreshCatalog(lempNo: 1, usrNo: 8);
+    final mine = await b.db.getInventoryFor(usrNo: 7, lempNo: 1, pntgNo: 1);
+    expect(mine.map((l) => l.invPrdNo), containsAll(['P1', 'P2']));
+    expect(mine.firstWhere((l) => l.invPrdNo == 'P1').syncErrorCode, SyncErrorCode.conflict);
+    expect(await b.db.getInventoryFor(usrNo: 8, lempNo: 1, pntgNo: 1), isEmpty);
+    expect(server.inventory['1|1|7|P2']!['inv_qte'], 9, reason: 'employee 7 pending work uploaded during 8\'s session');
+  });
+
+  test('GAP 5b: the issues screen query lists other employees\' conflicts on a shared phone', () async {
+    final (a, b) = await twoPhonesOnSharedLine();
+    await a.sync.requestSync();
+    await b.sync.requestSync();
+    // Employee 8 now uses phone B: getFailedInvontaies() is not scoped to the user.
+    final visible = await b.db.getFailedInvontaies();
+    expect(visible.single.invUsrNo, 7, reason: 'GAP: employee 8 sees (and can resolve) employee 7\'s conflict');
+  });
+
+  test('5c. upgrade from schema v1 (no prd_qte) keeps pending rows', () async {
+    sqfliteFfiInit();
+    final path = p.join((await Directory.systemTemp.createTemp('v1_')).path, 'db.sqlite');
+    final db = await databaseFactoryFfi.openDatabase(path, options: OpenDatabaseOptions(version: 1, onCreate: (db, v) async {
+      await db.execute('CREATE TABLE products(prd_no TEXT PRIMARY KEY, prd_nom TEXT, prd_qr TEXT, uploaded INTEGER DEFAULT 0)');
+      await db.execute('CREATE TABLE gestqr (gqr_no INTEGER, gqr_lemp_no INTEGER, gqr_usr_no INTEGER, gqr_prd_no TEXT, gqr_date TEXT, is_uploaded INTEGER DEFAULT 0, PRIMARY KEY (gqr_lemp_no, gqr_usr_no, gqr_no))');
+      await db.execute('CREATE TABLE invontaie (inv_no INTEGER PRIMARY KEY AUTOINCREMENT, inv_lemp_no INTEGER, inv_lemp_nom TEXT, inv_pntg_no INTEGER, inv_pntg_nom TEXT, inv_usr_no INTEGER, inv_usr_nom TEXT, inv_prd_no TEXT, inv_prd_nom TEXT, inv_exp TEXT, inv_qte REAL, inv_date TEXT, is_uploaded INTEGER DEFAULT 0)');
+    }));
+    await db.insert('invontaie', {'inv_lemp_no': 1, 'inv_pntg_no': 1, 'inv_usr_no': 7, 'inv_prd_no': 'P1', 'inv_exp': '2*4', 'inv_qte': 8.0, 'inv_date': '2026-12-01T10:00:00', 'is_uploaded': 0});
+    await db.close();
+
+    final d = await Device.create(server, path: path);
+    final rows = await d.db.getPendingInvontaies();
+    expect(rows.single.invQte, 8);
+    expect(rows.single.invUuid, isNotEmpty);
+    await d.sync.requestSync();
+    expect(server.inventory[key]!['inv_qte'], 8);
+  });
+
+  test('5d. row pending at upgrade time vs a server line changed since by an old APK: conflict, value kept', () async {
+    // Server line written by an old APK and then re-written (rev 2, no uuid).
+    server.postInventory({'inv_lemp_no': 1, 'inv_pntg_no': 1, 'inv_usr_no': 7, 'inv_prd_no': 'P1', 'inv_exp': '1', 'inv_qte': 1});
+    server.postInventory({'inv_lemp_no': 1, 'inv_pntg_no': 1, 'inv_usr_no': 7, 'inv_prd_no': 'P1', 'inv_exp': '2', 'inv_qte': 2});
+    final d = await Device.create(server);
+    final db = await d.db.database;
+    // What the v3 migration leaves for a v2 pending row: new uuid, rev 1, client rev 1.
+    await db.insert('invontaie', {'inv_lemp_no': 1, 'inv_pntg_no': 1, 'inv_usr_no': 7, 'inv_prd_no': 'P1', 'inv_exp': '7', 'inv_qte': 7.0, 'inv_date': '2026-12-01T10:00:00', 'is_uploaded': 0, 'inv_uuid': 'legacy-1', 'inv_rev': 1, 'inv_client_rev': 1});
+    await d.sync.requestSync();
+    expect(server.inventory[key]!['inv_qte'], 2);
+    final c = (await d.db.getFailedInvontaies()).single;
+    expect((c.invQte, c.invServerQte), (7.0, 2.0));
+  });
+
+  test('6. refresh while the upload keeps failing (5xx): pending local value never replaced', () async {
+    final d = await Device.create(server);
+    await count(d, 'P1', 10);
+    await d.sync.requestSync();
+    server.adminCorrect(key, '99', 99);
+    await count(d, 'P1', 11);
+    d.api.injected['uploadInventory'] = [const ApiResponse(statusCode: 503, body: 'down'), const ApiResponse(statusCode: 503, body: 'down')];
+    await d.sync.refreshInventory(usrNo: 7, lempNo: 1, pntgNo: 1);
+    final l = (await d.db.getAllInvontaies()).single;
+    expect(l.invQte, 11);
+    expect(l.isUploaded, SyncState.pending);
+  });
+
+  test('6b. server rows with a NULL inv_qte (legacy data) are merged without crashing', () async {
+    final d = await Device.create(server);
+    server.inventory[key] = {'inv_no': 1, 'inv_lemp_no': 1, 'inv_pntg_no': 1, 'inv_usr_no': 7, 'inv_prd_no': 'P1', 'inv_exp': '3+4', 'inv_qte': null, 'inv_rev': 1, 'inv_uuid': null, 'inv_client_rev': null};
+    final r = await d.sync.refreshInventory(usrNo: 7, lempNo: 1, pntgNo: 1);
+    expect(r.lastFailure, isNull);
+    expect((await d.db.getAllInvontaies()).single.invExp, '3+4');
+  });
+
+  test('GAP 7: HTTP 429 on every upload: the pass still sends one request per pending line', () async {
+    final d = await Device.create(server);
+    for (var i = 0; i < 20; i++) {
+      server.addProduct('X$i', 'x');
+      await count(d, 'X$i', i);
+    }
+    d.api.injected['uploadInventory'] = List.filled(20, const ApiResponse(statusCode: 429, body: {'message': 'Too Many Attempts.'}), growable: true);
+    final report = await d.sync.requestSync();
+    expect((await d.db.getSyncCounts()).pendingInventory, 20, reason: 'nothing lost or marked failed');
+    expect(d.api.calls.where((c) => c == 'uploadInventory').length, 20, reason: 'GAP: no stop on 429 (rate limit storm)');
+    expect(report.retryLater, 20);
+  });
+}
