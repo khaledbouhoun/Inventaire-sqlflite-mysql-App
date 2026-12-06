@@ -75,11 +75,16 @@ class Crud {
   }
 
   Future<bool> checkInternet() async {
+    // Skip the probe if the server answered successfully a few seconds ago.
+    if (Get.isRegistered<AppController>() && Get.find<AppController>().recentlyOnline) return true;
     // Probe our own server (works on a local network without internet access).
     try {
-      final response = await http.get(Uri.parse(AppLink.test), headers: headers).timeout(const Duration(seconds: 5));
+      final response = await http.get(Uri.parse(AppLink.test), headers: headers).timeout(AppController.probeTimeout);
       final ok = response.statusCode == 200;
-      if (!ok && Get.isRegistered<AppController>()) Get.find<AppController>().markOffline();
+      if (Get.isRegistered<AppController>()) {
+        final c = Get.find<AppController>();
+        ok ? c.markOnline() : c.markOffline();
+      }
       return ok;
     } catch (e) {
       debugPrint("Server unreachable in checkInternet: $e");

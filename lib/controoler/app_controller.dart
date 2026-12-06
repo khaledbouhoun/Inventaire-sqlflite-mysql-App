@@ -22,7 +22,22 @@ class AppController extends GetxController with WidgetsBindingObserver {
   /// the new app network access) nothing else would ever flip us back online.
   Timer? _retryTimer;
   int _retryAttempt = 0;
-  static const List<int> _retryBackoffSeconds = [2, 4, 8, 15, 30];
+  static const List<int> _retryBackoffSeconds = [2, 4, 8, 10];
+
+  /// Server probe timeout (generous for slow networks).
+  static const Duration probeTimeout = Duration(seconds: 10);
+
+  /// Consecutive failed probes needed before showing "Hors ligne".
+  static const int _failThreshold = 2;
+  int _failCount = 0;
+
+  /// A successful probe is trusted for this long (avoids probing before every request).
+  static const Duration _okCacheDuration = Duration(seconds: 15);
+  DateTime? _lastOk;
+
+  /// True when the server answered successfully in the last few seconds.
+  bool get recentlyOnline =>
+      isOnline.value && _lastOk != null && DateTime.now().difference(_lastOk!) < _okCacheDuration;
   RxBool isOnline = true.obs;
   RxBool isUploading = false.obs;
   RxInt countProducts = 0.obs;
@@ -104,7 +119,11 @@ class AppController extends GetxController with WidgetsBindingObserver {
       _setOnline(false);
       return;
     }
-    _setOnline(await hasInternet());
+    if (await hasInternet()) {
+      markOnline();
+    } else {
+      markOffline();
+    }
   }
 
   /// Applies a new online state; triggers a sync when coming back online.
@@ -143,24 +162,45 @@ class AppController extends GetxController with WidgetsBindingObserver {
   /// Re-checks real connectivity (network + HTTP) and updates [isOnline].
   Future<bool> verifyOnline() async {
     final status = await _connectivity.checkConnectivity();
-    final online = _hasNetwork(status) && await hasInternet();
-    _setOnline(online);
-    return online;
+    if (!_hasNetwork(status)) {
+      _failCount = _failThreshold;
+      _setOnline(false);
+      return false;
+    }
+    final online = await hasInternet();
+    online ? markOnline() : markOffline();
+    return isOnline.value && online;
   }
 
   /// To be called when a server request succeeds (server proven reachable).
-  void markOnline() => _setOnline(true);
+  void markOnline() {
+    _failCount = 0;
+    _lastOk = DateTime.now();
+    _setOnline(true);
+  }
 
   /// To be called when an HTTP request fails or times out.
-  void markOffline() => _setOnline(false);
+  /// A single failure only schedules a quick re-check; the badge turns red
+  /// after [_failThreshold] consecutive failures.
+  void markOffline() {
+    _lastOk = null;
+    _failCount++;
+    if (_failCount >= _failThreshold) {
+      _setOnline(false);
+    } else {
+      _scheduleRetry();
+    }
+  }
 
   /// ------------------- Check Internet via HTTP -------------------
   Future<bool> hasInternet() async {
     try {
       final response = await http
           .get(Uri.parse(AppLink.test), headers: Crud.headers)
-          .timeout(const Duration(seconds: 5));
-      return response.statusCode == 200;
+          .timeout(probeTimeout);
+      final ok = response.statusCode == 200;
+      if (ok) _lastOk = DateTime.now();
+      return ok;
     } catch (e) {
       debugPrint('No internet via HTTP: $e');
       return false;
