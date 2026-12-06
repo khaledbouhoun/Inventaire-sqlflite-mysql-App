@@ -3,13 +3,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:invontaire_local/constant/color.dart';
+import 'package:invontaire_local/controoler/app_controller.dart';
+import 'package:invontaire_local/sync/sync_guard.dart';
 
 /// Shows a confirmation dialog before quitting the app.
 /// "Non" just closes the dialog; "Oui" exits the app.
+/// When unsynchronized data exists, the pending-data warning (with its own
+/// cancel button) replaces the simple confirmation.
 Future<bool> alertExitApp() async {
   if (Get.isDialogOpen ?? false) return false;
 
-  final bool? confirm = await Get.dialog<bool>(
+  bool? confirm;
+  if (Get.isRegistered<AppController>() && (await Get.find<AppController>().sync.refreshCounts()).unsynced > 0) {
+    final decision = await SyncGuard.decideLeave(LeaveAction.exit);
+    if (decision == LeaveDecision.cancelled) return false;
+    // The warning already asked; if everything was just sent, ask normally.
+    if (decision == LeaveDecision.confirmedWithPending) confirm = true;
+  }
+  confirm ??= await Get.dialog<bool>(
     const _ExitDialog(),
     barrierDismissible: true,
     barrierColor: Colors.black.withValues(alpha: 0.4),

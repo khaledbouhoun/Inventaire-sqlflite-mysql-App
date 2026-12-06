@@ -1,0 +1,213 @@
+import 'dart:async';
+
+import 'package:invontaire_local/class/crud.dart';
+import 'package:invontaire_local/data/model/gestqr.dart';
+import 'package:invontaire_local/data/model/invontaie_model.dart';
+import 'package:invontaire_local/sync/sync_api.dart';
+
+/// In-memory model of the Laravel API, implementing the same rules as the
+/// real controllers (GestQrController / InvontaieController::store), with
+/// hooks to inject failures. Shared by several "devices" in a test.
+class FakeServer {
+  final Map<String, Map<String, dynamic>> products = {};
+  final List<Map<String, dynamic>> gestqr = [];
+  final Map<String, Map<String, dynamic>> inventory = {};
+  int _invSeq = 0;
+
+  /// Send `X-API-KEY`? false simulates a rotated / wrong key.
+  bool apiKeyValid = true;
+
+  /// Old server (before the sync deployment): 409 without the record.
+  bool legacyGestQr409 = false;
+
+  void addProduct(String no, String nom, {String? qr}) => products[no] = {'prd_no': no, 'prd_nom': nom, 'prd_qr': qr, 'prd_qte': null};
+
+  String _key(Map<String, dynamic> b) => '${b['inv_lemp_no']}|${b['inv_pntg_no']}|${b['inv_usr_no']}|${b['inv_prd_no']}';
+
+  ApiResponse _unauth() => const ApiResponse(statusCode: 401, body: {'code': 'invalid_api_key', 'message': 'Unauthorized: Invalid or missing API key.'});
+
+  ApiResponse postGestQr(Map<String, dynamic> b) {
+    if (!apiKeyValid) return _unauth();
+    if (!products.containsKey(b['gqr_prd_no'])) {
+      return const ApiResponse(
+        statusCode: 422,
+        body: {
+          'message': 'The selected gqr prd no is invalid.',
+          'errors': {
+            'gqr_prd_no': ['The selected gqr prd no is invalid.'],
+          },
+        },
+      );
+    }
+    final existing = gestqr.where(
+      (g) => g['gqr_lemp_no'] == b['gqr_lemp_no'] && g['gqr_usr_no'] == b['gqr_usr_no'] && g['gqr_prd_no'] == b['gqr_prd_no'],
+    );
+    if (existing.isNotEmpty) {
+      return ApiResponse(
+        statusCode: 409,
+        body: {
+          'status': 'error',
+          'message': 'This product already exists for this user and emplacement.',
+          if (!legacyGestQr409) 'code': 'duplicate',
+          if (!legacyGestQr409) 'data': existing.first,
+        },
+      );
+    }
+    final mine = gestqr.where((g) => g['gqr_lemp_no'] == b['gqr_lemp_no'] && g['gqr_usr_no'] == b['gqr_usr_no']);
+    final next = mine.isEmpty ? 1 : mine.map((g) => g['gqr_no'] as int).reduce((a, c) => a > c ? a : c) + 1;
+    final row = {
+      'gqr_no': next,
+      'gqr_lemp_no': b['gqr_lemp_no'],
+      'gqr_usr_no': b['gqr_usr_no'],
+      'gqr_prd_no': b['gqr_prd_no'],
+      'gqr_date': b['gqr_date'],
+    };
+    gestqr.add(row);
+    return ApiResponse(statusCode: 201, body: {'status': 'success', 'data': row});
+  }
+
+  ApiResponse postInventory(Map<String, dynamic> b) {
+    if (!apiKeyValid) return _unauth();
+    final errors = <String, List<String>>{};
+    if (b['inv_qte'] is! num) errors['inv_qte'] = ['The inv qte field must be a number.'];
+    if ((b['inv_exp'] ?? '').toString().isEmpty) errors['inv_exp'] = ['The inv exp field is required.'];
+    if (!products.containsKey(b['inv_prd_no'])) errors['inv_prd_no'] = ['The selected inv prd no is invalid.'];
+    if (errors.isNotEmpty) {
+      return ApiResponse(statusCode: 422, body: {'message': errors.values.first.first, 'errors': errors});
+    }
+    final key = _key(b);
+    final uuid = b['inv_uuid'] as String?;
+    final clientRev = b['inv_client_rev'] as int?;
+    final existing = inventory[key];
+    if (existing == null) {
+      final row = {..._identity(b), 'inv_no': ++_invSeq, 'inv_exp': b['inv_exp'], 'inv_qte': (b['inv_qte'] as num).toDouble(), 'inv_date': b['inv_date'], 'inv_rev': 1, 'inv_uuid': uuid, 'inv_client_rev': clientRev};
+      inventory[key] = row;
+      return ApiResponse(statusCode: 201, body: {'status': 'success', 'code': 'created', 'data': Map.of(row)});
+    }
+    final rev = existing['inv_rev'] as int;
+    if (uuid != null) {
+      if (existing['inv_uuid'] == uuid) {
+        final applied = existing['inv_client_rev'] as int?;
+        if (clientRev != null && applied != null && clientRev <= applied) {
+          return ApiResponse(statusCode: 200, body: {'status': 'success', 'code': 'already_applied', 'data': Map.of(existing)});
+        }
+      } else if (b['base_rev'] != rev) {
+        return ApiResponse(statusCode: 409, body: {'status': 'error', 'code': 'stale_revision', 'data': Map.of(existing)});
+      }
+    } else if (existing['inv_uuid'] != null) {
+      return ApiResponse(statusCode: 409, body: {'status': 'error', 'code': 'stale_revision', 'data': Map.of(existing)});
+    }
+    existing
+      ..['inv_exp'] = b['inv_exp']
+      ..['inv_qte'] = (b['inv_qte'] as num).toDouble()
+      ..['inv_rev'] = rev + 1
+      ..['inv_uuid'] = uuid
+      ..['inv_client_rev'] = clientRev;
+    return ApiResponse(statusCode: 200, body: {'status': 'success', 'code': 'updated', 'data': Map.of(existing)});
+  }
+
+  Map<String, dynamic> _identity(Map<String, dynamic> b) => {
+    'inv_lemp_no': b['inv_lemp_no'],
+    'inv_pntg_no': b['inv_pntg_no'],
+    'inv_usr_no': b['inv_usr_no'],
+    'inv_prd_no': b['inv_prd_no'],
+  };
+
+  /// Back-office correction (POST /invontaies/{id}).
+  void adminCorrect(String key, String exp, double qte) {
+    final row = inventory[key]!;
+    row
+      ..['inv_exp'] = exp
+      ..['inv_qte'] = qte
+      ..['inv_rev'] = (row['inv_rev'] as int) + 1
+      ..['inv_uuid'] = null
+      ..['inv_client_rev'] = null;
+  }
+}
+
+/// One device's connection to the [FakeServer], with failure injection.
+class FakeApi implements SyncApi {
+  FakeApi(this.server);
+
+  final FakeServer server;
+  final List<String> calls = [];
+
+  /// When true, every call fails at network level.
+  bool offline = false;
+
+  /// Calls (by name) that must fail with this response, consumed in order.
+  final Map<String, List<ApiResponse>> injected = {};
+
+  /// Fail only the n-th call (1-based) of a given name.
+  final Map<String, Map<int, ApiResponse>> injectedAt = {};
+  final Map<String, int> _counts = {};
+
+  /// Calls whose effect is applied on the server but whose answer is lost.
+  final Set<String> loseAnswerOf = {};
+
+  /// Optional pause inside uploads (to test concurrent requests).
+  Completer<void>? gate;
+
+  static const network = ApiResponse.failed(ApiFailure.network, 'SocketException');
+
+  Future<ApiResponse> _call(String name, ApiResponse Function() real) async {
+    calls.add(name);
+    final n = _counts[name] = (_counts[name] ?? 0) + 1;
+    if (gate != null) await gate!.future;
+    if (offline) return network;
+    final at = injectedAt[name]?.remove(n);
+    if (at != null) return at;
+    final queue = injected[name];
+    if (queue != null && queue.isNotEmpty) return queue.removeAt(0);
+    final r = real();
+    if (loseAnswerOf.remove(name)) return const ApiResponse.failed(ApiFailure.timeout, 'answer lost');
+    return r;
+  }
+
+  @override
+  Future<ApiResponse> uploadProductQr(String prdNo, String qr) => _call('uploadProductQr', () {
+    if (!server.apiKeyValid) return server._unauth();
+    final p = server.products[prdNo];
+    if (p == null) return const ApiResponse(statusCode: 404, body: {'message': 'Product not found'});
+    p['prd_qr'] = qr;
+    return ApiResponse(statusCode: 200, body: Map.of(p));
+  });
+
+  @override
+  Future<ApiResponse> uploadGestQr(GestQr qr) => _call(
+    'uploadGestQr',
+    () => server.postGestQr({
+      'gqr_lemp_no': qr.gqrLempNo,
+      'gqr_usr_no': qr.gqrUsrNo,
+      'gqr_prd_no': qr.gqrPrdNo,
+      'gqr_date': qr.gqrDate?.toIso8601String(),
+    }),
+  );
+
+  @override
+  Future<ApiResponse> findGestQr(int lempNo, int usrNo, String prdNo) => _call('findGestQr', () {
+    final rows = server.gestqr.where((g) => g['gqr_lemp_no'] == lempNo && g['gqr_usr_no'] == usrNo && g['gqr_prd_no'] == prdNo).toList();
+    return rows.isEmpty ? const ApiResponse(statusCode: 404, body: []) : ApiResponse(statusCode: 200, body: rows);
+  });
+
+  @override
+  Future<ApiResponse> uploadInventory(Invontaie line) => _call('uploadInventory', () => server.postInventory(line.toUploadJson()));
+
+  @override
+  Future<ApiResponse> fetchProducts() => _call('fetchProducts', () => ApiResponse(statusCode: 200, body: server.products.values.map(Map.of).toList()));
+
+  @override
+  Future<ApiResponse> fetchGestQr(int lempNo, int usrNo) => _call('fetchGestQr', () {
+    final rows = server.gestqr.where((g) => g['gqr_lemp_no'] == lempNo && g['gqr_usr_no'] == usrNo).map(Map.of).toList();
+    return rows.isEmpty ? const ApiResponse(statusCode: 404, body: {'message': 'Record not found'}) : ApiResponse(statusCode: 200, body: rows);
+  });
+
+  @override
+  Future<ApiResponse> fetchInventory({required int usrNo, required int lempNo, required int pntgNo}) => _call('fetchInventory', () {
+    final rows = server.inventory.values
+        .where((r) => r['inv_usr_no'] == usrNo && r['inv_lemp_no'] == lempNo && r['inv_pntg_no'] == pntgNo)
+        .map((r) => {...r, 'inv_date': (r['inv_date'] ?? '2026-12-01T10:00:00').toString()})
+        .toList();
+    return ApiResponse(statusCode: 200, body: rows);
+  });
+}

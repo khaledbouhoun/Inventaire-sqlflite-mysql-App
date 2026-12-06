@@ -1,4 +1,5 @@
 class Invontaie {
+  /// Local SQLite id (never sent to the server).
   int? invNo;
   int? invLempNo;
   String? invLempNom;
@@ -11,7 +12,31 @@ class Invontaie {
   String? invExp;
   double? invQte;
   DateTime? invDate;
-  int? isUploaded; // 0 = pending, 1 = uploaded
+
+  /// SyncState: 0 = pending, 1 = synchronized, 2 = needs attention.
+  int? isUploaded;
+
+  // ---- Sync protocol (see docs/SYNC.md) ----
+  /// Stable client id of this local record (idempotency key on the server).
+  String? invUuid;
+
+  /// Local edit counter, incremented on every save.
+  int invClientRev;
+
+  /// Server revision this local value is based on (null: never seen one).
+  int? invRev;
+
+  /// Server id of the line, when known.
+  int? invServerNo;
+
+  /// Server value captured when a conflict was detected.
+  double? invServerQte;
+  String? invServerExp;
+  int? invServerRev;
+
+  String? syncError;
+  String? syncErrorCode;
+  int retryCount;
 
   Invontaie({
     this.invNo,
@@ -27,25 +52,67 @@ class Invontaie {
     this.invDate,
     this.invQte,
     this.isUploaded,
+    this.invUuid,
+    this.invClientRev = 1,
+    this.invRev,
+    this.invServerNo,
+    this.invServerQte,
+    this.invServerExp,
+    this.invServerRev,
+    this.syncError,
+    this.syncErrorCode,
+    this.retryCount = 0,
   });
 
-  Invontaie.fromJson(Map<String, dynamic> json) {
-    invNo = json['inv_no'];
-    invLempNo = json['inv_lemp_no'];
+  static int? _int(dynamic v) => v is num ? v.toInt() : (v is String ? int.tryParse(v) : null);
+  static double? _double(dynamic v) => v is num ? v.toDouble() : (v is String ? double.tryParse(v.replaceAll(',', '.')) : null);
+
+  /// Builds from a SQLite row.
+  Invontaie.fromJson(Map<String, dynamic> json)
+    : invClientRev = _int(json['inv_client_rev']) ?? 1,
+      retryCount = _int(json['retry_count']) ?? 0 {
+    invNo = _int(json['inv_no']);
+    invLempNo = _int(json['inv_lemp_no']);
     invLempNom = json['inv_lemp_nom'];
-    invPntgNo = json['inv_pntg_no'];
+    invPntgNo = _int(json['inv_pntg_no']);
     invPntgNom = json['inv_pntg_nom'];
-    invUsrNo = json['inv_usr_no'];
+    invUsrNo = _int(json['inv_usr_no']);
     invUsrNom = json['inv_usr_nom'];
-    invPrdNo = json['inv_prd_no'];
+    invPrdNo = json['inv_prd_no']?.toString();
     invPrdNom = json['inv_prd_nom'];
-    invExp = json['inv_exp'];
-    invDate = json['inv_date'] != null ? DateTime.parse(json['inv_date']) : null;
-    invQte = (json['inv_qte'] as num).toDouble();
+    invExp = json['inv_exp']?.toString();
+    invDate = json['inv_date'] != null ? DateTime.tryParse(json['inv_date'].toString()) : null;
+    invQte = _double(json['inv_qte']) ?? 0;
     // SQLite rows carry is_uploaded; server payloads don't (=> already uploaded).
-    isUploaded = json['is_uploaded'] is num ? (json['is_uploaded'] as num).toInt() : 1;
+    isUploaded = _int(json['is_uploaded']) ?? 1;
+    invUuid = json['inv_uuid'];
+    invRev = _int(json['inv_rev']);
+    invServerNo = _int(json['inv_server_no']);
+    invServerQte = _double(json['inv_server_qte']);
+    invServerExp = json['inv_server_exp']?.toString();
+    invServerRev = _int(json['inv_server_rev']);
+    syncError = json['sync_error'];
+    syncErrorCode = json['sync_error_code'];
   }
 
+  /// Builds from a server line (GET /invontaies or a POST response `data`).
+  factory Invontaie.fromServer(Map<String, dynamic> json) {
+    final line = Invontaie.fromJson(json);
+    line
+      ..invServerNo = _int(json['inv_no'])
+      ..invNo = null
+      ..invRev = _int(json['inv_rev']) ?? 1
+      ..isUploaded = 1
+      ..invUuid = null
+      ..invClientRev = 1
+      ..retryCount = 0;
+    return line;
+  }
+
+  /// Business identity: Product + Round + User + Emplacement.
+  String get identityKey => '$invUsrNo|$invLempNo|$invPntgNo|$invPrdNo';
+
+  /// Columns of the local `invontaie` table.
   Map<String, dynamic> toJson() {
     final Map<String, dynamic> data = <String, dynamic>{};
     data['inv_no'] = invNo;
@@ -61,6 +128,30 @@ class Invontaie {
     data['inv_date'] = invDate?.toIso8601String(); // Convert DateTime to String
     data['inv_qte'] = invQte;
     data['is_uploaded'] = isUploaded;
+    data['inv_uuid'] = invUuid;
+    data['inv_client_rev'] = invClientRev;
+    data['inv_rev'] = invRev;
+    data['inv_server_no'] = invServerNo;
+    data['inv_server_qte'] = invServerQte;
+    data['inv_server_exp'] = invServerExp;
+    data['inv_server_rev'] = invServerRev;
+    data['sync_error'] = syncError;
+    data['sync_error_code'] = syncErrorCode;
+    data['retry_count'] = retryCount;
     return data;
   }
+
+  /// Body of POST /invontaies (sync protocol fields included).
+  Map<String, dynamic> toUploadJson() => {
+    'inv_lemp_no': invLempNo,
+    'inv_pntg_no': invPntgNo,
+    'inv_usr_no': invUsrNo,
+    'inv_prd_no': invPrdNo,
+    'inv_exp': invExp,
+    'inv_qte': invQte,
+    'inv_date': (invDate ?? DateTime.now()).toIso8601String(),
+    'inv_uuid': invUuid,
+    'inv_client_rev': invClientRev,
+    'base_rev': invRev,
+  };
 }

@@ -97,23 +97,26 @@ flutter pub get
 
 ### Configuration
 
-**1. API key.** The app reads it at compile time with `String.fromEnvironment('API_KEY')`. Copy the template and fill it in:
+**1. API key (required).** The app reads it at compile time (`String.fromEnvironment('API_KEY')`, see `lib/constant/app_config.dart`). Copy the template and fill it in:
 
 ```bash
-cp env.example.json env.json   # env.json is git-ignored
+cp env.example.json env.json   # env.json is git-ignored, never commit it
 ```
 
 ```json
-{ "API_KEY": "your-api-key-here" }
+{ "API_KEY": "same value as APP_API_KEY on the Laravel server", "API_BASE_URL": "" }
 ```
 
-**2. Server URL.** Set `AppLink.server` in [lib/constant/linkapi.dart](lib/constant/linkapi.dart). A commented local URL (`http://127.0.0.1:8000/api`) is included for development.
+`API_BASE_URL` is optional (default `https://inventaire.zakawatt.dz/api`); use it for a local/staging server, e.g. `http://192.168.1.10:8000/api`.
 
-> Without `--dart-define-from-file=env.json`, the key is an empty string and the server will answer `401` to every request.
+Protections against a build without key:
+
+- **Release builds fail** in Gradle when `API_KEY` is missing (`android/app/build.gradle.kts`), so a plain `flutter build apk --release` can no longer produce an APK that gets HTTP 401 on every request.
+- At runtime, a missing key shows **"Configuration API invalide"** (nothing is sent); a key refused by the server shows **"Clé API refusée"** — never "Hors ligne".
 
 ### Database
 
-You don't need to set anything up. On first launch, `DBHelper` creates `zakawatt_inventaire_Database.db` in the app's private database directory. The upgrade from schema v1 to v2 (which adds `products.prd_qte`) runs automatically in `onUpgrade`.
+You don't need to set anything up. On first launch, `DBHelper` creates `zakawatt_inventaire_Database.db` in the app's private database directory. Upgrades run automatically in `onUpgrade` and only add columns/indexes (v2: `products.prd_qte`; v3: sync status and inventory revision columns). Synchronization rules are documented in [docs/SYNC.md](docs/SYNC.md).
 
 ### Run
 
@@ -125,17 +128,31 @@ flutter run --dart-define-from-file=env.json
 
 ```bash
 flutter analyze     # static analysis (flutter_lints)
-flutter test        # unit/widget tests
+flutter test        # unit + scenario tests (SQLite through sqflite_common_ffi)
 ```
 
-There are no automated tests yet; `test/` is empty. Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). GitHub Actions runs `flutter analyze` on every push and pull request (see [.github/workflows/ci.yml](.github/workflows/ci.yml)).
+`test/sync_scenarios_test.dart` runs the offline/sync scenarios (pending QR during refresh, failed downloads, 409/422, concurrent sync requests, network loss, app restart, logout, round change, two devices, stale offline device, retries) against a fake server implementing the Laravel rules. `test/db_migration_test.dart` upgrades a real v2 database. GitHub Actions runs analysis and tests on every push and pull request (see [.github/workflows/ci.yml](.github/workflows/ci.yml)).
 
 ## Build & deployment
+
+Use the scripts: they check `env.json`, run the tests and build the release APK.
+
+```powershell
+.\scripts\build_release.ps1        # Windows (PowerShell)
+```
+
+```bash
+scripts/build_release.sh            # Linux / macOS / Git Bash
+```
+
+Equivalent manual command:
 
 ```bash
 flutter build apk --release --dart-define-from-file=env.json
 # Output: build/app/outputs/flutter-apk/app-release.apk
 ```
+
+VS Code: the debug / profile / release launch configurations in `.vscode/launch.json` all pass `--dart-define-from-file=env.json`.
 
 Before releasing to a store, set a real `applicationId` (currently `com.example.invontaire_local`) and a release signing configuration in `android/app/build.gradle.kts`.
 
@@ -158,6 +175,7 @@ The app uses these endpoints, all relative to `AppLink.server` and all sent with
 ## Security
 
 - Never commit `env.json`. It is already git-ignored.
+- The API key compiled into the APK can be extracted from it: it filters casual traffic but does not identify an employee. See [SECURITY.md](SECURITY.md) for the recommended per-user token approach.
 - A compile-time API key can still be extracted from the APK, so treat it as a client identifier rather than a strong secret.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).

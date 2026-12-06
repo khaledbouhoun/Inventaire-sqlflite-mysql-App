@@ -1,9 +1,11 @@
+import 'package:invontaire_local/constant/app_config.dart';
+
 class AppLink {
   // ===============================
   // Base server URL
   // ===============================
-  // static const String server = "http://127.0.0.1:8000/api";
-  static const String server = "https://inventaire.zakawatt.dz/api";
+  // Default: https://inventaire.zakawatt.dz/api — override with API_BASE_URL in env.json.
+  static const String server = AppConfig.apiBaseUrl;
   //
   // ===============================
   // Test Endpoint

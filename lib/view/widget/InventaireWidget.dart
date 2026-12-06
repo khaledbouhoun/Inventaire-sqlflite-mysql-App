@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:invontaire_local/constant/app_theme.dart';
 import 'package:invontaire_local/constant/color.dart';
 import 'package:invontaire_local/data/model/invontaie_model.dart';
+import 'package:invontaire_local/sync/sync_models.dart';
 import 'package:invontaire_local/view/widget/ui_kit.dart';
 
 /// Inventory entry card. Shows the counted quantity (inv_qte) — never prd_qte.
@@ -14,7 +15,7 @@ class InventaireWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final qte = item.invQte ?? 0;
-    final pending = item.isUploaded == 0;
+    final state = item.isUploaded ?? SyncState.synced;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -63,12 +64,21 @@ class InventaireWidget extends StatelessWidget {
                 if ((item.invLempNom ?? '').isNotEmpty) AppPill(label: item.invLempNom!, icon: Icons.place_outlined),
                 if ((item.invPntgNom ?? '').isNotEmpty) AppPill(label: item.invPntgNom!, icon: Icons.schedule_rounded),
                 if ((item.invExp ?? '').isNotEmpty) AppPill.warning(label: 'Exp: ${item.invExp!}', icon: Icons.calculate_outlined, tabular: true),
-                if (pending)
+                if (state == SyncState.pending)
                   const AppPill.warning(label: 'En attente', icon: Icons.cloud_upload_outlined)
+                else if (state == SyncState.failed)
+                  AppPill.danger(
+                    label: item.syncErrorCode == SyncErrorCode.conflict ? 'Conflit' : 'À vérifier',
+                    icon: Icons.error_outline_rounded,
+                  )
                 else
                   const AppPill.success(label: 'Synchronisé', icon: Icons.cloud_done_outlined),
               ],
             ),
+            if (state == SyncState.failed) ...[
+              const SizedBox(height: 8),
+              Text(syncErrorLabel(item.syncErrorCode), style: AppText.muted.copyWith(fontSize: 12, color: AppColor.danger)),
+            ],
             if (item.invDate != null) ...[
               const SizedBox(height: 8),
               Text(
