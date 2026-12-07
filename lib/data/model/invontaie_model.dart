@@ -1,3 +1,5 @@
+import 'package:invontaire_local/sync/quantity_expression.dart';
+
 class Invontaie {
   /// Local SQLite id (never sent to the server).
   int? invNo;
@@ -90,7 +92,9 @@ class Invontaie {
     invPrdNom = json['inv_prd_nom'];
     invExp = json['inv_exp']?.toString();
     invDate = json['inv_date'] != null ? DateTime.tryParse(json['inv_date'].toString()) : null;
-    invQte = _double(json['inv_qte']) ?? 0;
+    // Lines written before the server had inv_qte carry only the expression:
+    // compute it. An invalid expression gives null (shown as —), never 0.
+    invQte = _double(json['inv_qte']) ?? evaluateQuantity(json['inv_exp']?.toString());
     // SQLite rows carry is_uploaded; server payloads don't (=> already uploaded).
     isUploaded = _int(json['is_uploaded']) ?? 1;
     invUuid = json['inv_uuid'];

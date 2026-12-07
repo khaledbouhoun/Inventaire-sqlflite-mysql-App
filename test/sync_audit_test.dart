@@ -334,7 +334,13 @@ void main() {
     server.inventory[key] = {'inv_no': 1, 'inv_lemp_no': 1, 'inv_pntg_no': 1, 'inv_usr_no': 7, 'inv_prd_no': 'P1', 'inv_exp': '3+4', 'inv_qte': null, 'inv_rev': 1, 'inv_uuid': null, 'inv_client_rev': null};
     final r = await d.sync.refreshInventory(usrNo: 7, lempNo: 1, pntgNo: 1);
     expect(r.lastFailure, isNull);
-    expect((await d.db.getAllInvontaies()).single.invExp, '3+4');
+    final line = (await d.db.getAllInvontaies()).single;
+    expect((line.invExp, line.invQte), ('3+4', 7.0), reason: 'quantity computed from the expression, not 0');
+
+    server.inventory[key]!['inv_exp'] = '2*(';
+    server.inventory[key]!['inv_rev'] = 2;
+    await d.sync.refreshInventory(usrNo: 7, lempNo: 1, pntgNo: 1);
+    expect((await d.db.getAllInvontaies()).single.invQte, isNull, reason: 'invalid legacy expression: no misleading 0');
   });
 
   test('7. HTTP 429 stops the pass at once: one request, nothing lost, nothing marked failed', () async {

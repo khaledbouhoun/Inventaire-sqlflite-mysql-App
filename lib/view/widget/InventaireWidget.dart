@@ -14,7 +14,7 @@ class InventaireWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final qte = item.invQte ?? 0;
+    final qte = item.invQte; // null: invalid legacy expression, shown as —
     final state = item.isUploaded ?? SyncState.synced;
 
     return Padding(
@@ -48,7 +48,7 @@ class InventaireWidget extends StatelessWidget {
                   decoration: BoxDecoration(color: AppColor.primarySoft, borderRadius: BorderRadius.circular(12)),
                   child: Column(
                     children: [
-                      Text(formatFrNumber(qte), style: AppText.number.copyWith(color: AppColor.primaryDark, fontSize: 20)),
+                      Text(qte == null ? '—' : formatFrNumber(qte), style: AppText.number.copyWith(color: AppColor.primaryDark, fontSize: 20)),
                       const Text('Pcs', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColor.textMuted)),
                     ],
                   ),
