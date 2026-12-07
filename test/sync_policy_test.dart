@@ -55,10 +55,10 @@ void main() {
       expect(c(403).kind, SyncDecisionKind.unauthorized);
     });
 
-    test('5xx / 429 are retried later', () {
+    test('5xx are retried later; 429 pauses the queue (rate limited)', () {
       expect(c(500).kind, SyncDecisionKind.retry);
       expect(c(503).kind, SyncDecisionKind.retry);
-      expect(c(429).kind, SyncDecisionKind.retry);
+      expect(c(429).kind, SyncDecisionKind.rateLimited);
     });
 
     test('network failure and timeout stop the pass as offline', () {

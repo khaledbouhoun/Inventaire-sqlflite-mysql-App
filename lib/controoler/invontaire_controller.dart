@@ -11,7 +11,7 @@ import 'package:invontaire_local/sync/sync_guard.dart';
 import 'package:invontaire_local/sync/inventory_editor.dart';
 import 'package:invontaire_local/view/screen/login.dart';
 import 'package:invontaire_local/view/screen/qrviewExample.dart';
-import 'package:math_expressions/math_expressions.dart';
+import 'package:invontaire_local/sync/quantity_expression.dart';
 
 /// Controller for managing inventory operations
 class InvontaireController extends GetxController {
@@ -172,8 +172,7 @@ class InvontaireController extends GetxController {
         user: _user!,
         prdNo: selectedArticle.value!.prdNo!,
         prdNom: selectedArticle.value!.prdNom,
-        exp: quantityController.text,
-        qte: calculate(quantityController.text),
+        exp: quantityController.text.trim(),
       );
 
       if (saved.invNo != null) {
@@ -337,19 +336,9 @@ class InvontaireController extends GetxController {
 
   // ==================== UTILITIES ====================
 
-  double calculate(String expr) {
-    if (expr.isEmpty) return 0.0;
-
-    try {
-      final parser = Parser();
-      final expression = parser.parse(expr);
-      final contextModel = ContextModel();
-      return expression.evaluate(EvaluationType.REAL, contextModel);
-    } catch (e) {
-      debugPrint("Calculation error: $e");
-      return 0.0;
-    }
-  }
+  /// Value of the quantity expression; null when it is not a valid number
+  /// (never 0 by default, which would be saved as a real count).
+  double? calculate(String expr) => evaluateQuantity(expr);
 
   String formatNumber(double number) {
     return number.toStringAsFixed(number % 1 == 0 ? 0 : 2);
@@ -357,6 +346,7 @@ class InvontaireController extends GetxController {
 
   Future<void> onLogout() async {
     if (await SyncGuard.confirmLeave(LeaveAction.logout)) {
+      await _appController.endSession();
       Get.offAll(() => const Login());
     }
   }

@@ -154,17 +154,25 @@ flutter build apk --release --dart-define-from-file=env.json
 
 VS Code: the debug / profile / release launch configurations in `.vscode/launch.json` all pass `--dart-define-from-file=env.json`.
 
-Before releasing to a store, set a real `applicationId` (currently `com.example.invontaire_local`) and a release signing configuration in `android/app/build.gradle.kts`.
+Release builds need the permanent release key, configured in `android/key.properties` or through environment variables. They fail without it and never fall back to the debug key. Read [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md) before the first release. It covers:
+
+- creating and backing up the key;
+- upgrading phones that run the debug-signed 1.0.0, using key rotation;
+- verifying certificates with `scripts/signing/verify_apk_signature.sh`.
+
+**Do not change `applicationId`** (`com.example.invontaire_local`): installed apps could then not be updated.
 
 ## API
 
-The app uses these endpoints, all relative to `AppLink.server` and all sent with an `X-API-KEY` header:
+The app uses these endpoints, all relative to `AppLink.server`. Every request carries the `X-API-KEY` header. After login it also carries the employee's token (`Authorization: Bearer`) and `X-Device-Id`.
 
 | Method | Endpoint | Purpose |
 |---|---|---|
 | GET | `/test` | Checks that the server is reachable |
-| GET | `/user` | Lists users for the login screen |
-| POST | `/user/login` | Checks credentials (`usr_nom`, `usr_pas`) |
+| GET | `/user/directory` | Lists user names for the login screen |
+| POST | `/user/login` | Checks credentials (`usr_nom`, `usr_pas`, `device_name`) and returns the personal token |
+| GET | `/user/me` | Returns the logged-in employee's current emplacement and round |
+| POST | `/user/logout` | Revokes the token |
 | GET | `/products` | Downloads the product catalogue |
 | POST | `/products/{prd_no}` | Uploads a product's QR value |
 | GET | `/gestqr/{lemp}/{usr}` | Downloads QR assignments for a location and user |
@@ -175,8 +183,8 @@ The app uses these endpoints, all relative to `AppLink.server` and all sent with
 ## Security
 
 - Never commit `env.json`. It is already git-ignored.
-- The API key compiled into the APK can be extracted from it: it filters casual traffic but does not identify an employee. See [SECURITY.md](SECURITY.md) for the recommended per-user token approach.
-- A compile-time API key can still be extracted from the APK, so treat it as a client identifier rather than a strong secret.
+- The API key compiled into the APK can be extracted from it. It filters casual traffic but does not identify anyone.
+- Employees are identified by a personal token kept in encrypted storage. See [SECURITY.md](SECURITY.md).
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 

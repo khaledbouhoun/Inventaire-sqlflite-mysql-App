@@ -34,6 +34,11 @@ class Invontaie {
   String? invServerExp;
   int? invServerRev;
 
+  /// When the server line was last written, and whether an administrator
+  /// corrected it (server metadata shown during a conflict).
+  DateTime? invServerUpdatedAt;
+  bool invServerCorrected;
+
   String? syncError;
   String? syncErrorCode;
   int retryCount;
@@ -59,6 +64,8 @@ class Invontaie {
     this.invServerQte,
     this.invServerExp,
     this.invServerRev,
+    this.invServerUpdatedAt,
+    this.invServerCorrected = false,
     this.syncError,
     this.syncErrorCode,
     this.retryCount = 0,
@@ -70,7 +77,8 @@ class Invontaie {
   /// Builds from a SQLite row.
   Invontaie.fromJson(Map<String, dynamic> json)
     : invClientRev = _int(json['inv_client_rev']) ?? 1,
-      retryCount = _int(json['retry_count']) ?? 0 {
+      retryCount = _int(json['retry_count']) ?? 0,
+      invServerCorrected = _int(json['inv_server_corrected']) == 1 {
     invNo = _int(json['inv_no']);
     invLempNo = _int(json['inv_lemp_no']);
     invLempNom = json['inv_lemp_nom'];
@@ -91,6 +99,7 @@ class Invontaie {
     invServerQte = _double(json['inv_server_qte']);
     invServerExp = json['inv_server_exp']?.toString();
     invServerRev = _int(json['inv_server_rev']);
+    invServerUpdatedAt = json['inv_server_updated_at'] == null ? null : DateTime.tryParse(json['inv_server_updated_at'].toString());
     syncError = json['sync_error'];
     syncErrorCode = json['sync_error_code'];
   }
@@ -105,7 +114,9 @@ class Invontaie {
       ..isUploaded = 1
       ..invUuid = null
       ..invClientRev = 1
-      ..retryCount = 0;
+      ..retryCount = 0
+      ..invServerUpdatedAt = json['inv_updated_at'] == null ? null : DateTime.tryParse(json['inv_updated_at'].toString())
+      ..invServerCorrected = json['inv_corrected'] == true || json['inv_corrected'] == 1;
     return line;
   }
 
@@ -135,6 +146,8 @@ class Invontaie {
     data['inv_server_qte'] = invServerQte;
     data['inv_server_exp'] = invServerExp;
     data['inv_server_rev'] = invServerRev;
+    data['inv_server_updated_at'] = invServerUpdatedAt?.toIso8601String();
+    data['inv_server_corrected'] = invServerCorrected ? 1 : 0;
     data['sync_error'] = syncError;
     data['sync_error_code'] = syncErrorCode;
     data['retry_count'] = retryCount;

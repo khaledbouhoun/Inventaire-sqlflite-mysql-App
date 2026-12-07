@@ -25,6 +25,9 @@ class SyncErrorCode {
   static const String validation = 'validation';
   static const String notFound = 'not_found';
   static const String rejected = 'rejected';
+
+  /// The record belongs to another employee or needs an administrator.
+  static const String forbidden = 'forbidden';
   static const String server = 'server'; // transient, record stays pending
   static const String network = 'network'; // transient, record stays pending
 }
@@ -40,6 +43,8 @@ String syncErrorLabel(String? code) {
       return "L'article n'existe plus sur le serveur.";
     case SyncErrorCode.rejected:
       return 'Envoi refusé par le serveur.';
+    case SyncErrorCode.forbidden:
+      return "Envoi refusé : cette saisie n'appartient pas à l'employé connecté.";
     case SyncErrorCode.server:
       return 'Serveur momentanément indisponible, nouvel essai automatique.';
     case SyncErrorCode.network:
@@ -102,6 +107,17 @@ enum SyncAbort {
 
   /// API key refused / missing: stop, never hammer the server.
   unauthorized,
+
+  /// The employee's token was refused (expired / revoked): stop until they
+  /// log in again. Nothing is lost: records stay pending.
+  sessionExpired,
+
+  /// HTTP 429 (or 503 busy with Retry-After): stop the pass immediately and
+  /// wait at least the time the server asked for.
+  rateLimited,
+
+  /// Nobody is logged in: pending records wait for their employee.
+  sessionRequired,
 }
 
 /// Backoff between automatic retries: 5 s, 15 s, 30 s, 1 min, 2 min, then 5 min.

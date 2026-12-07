@@ -19,3 +19,6 @@ flutter pub get
 flutter test
 flutter build apk --release --dart-define-from-file=env.json "$@"
 echo "APK: build/app/outputs/flutter-apk/app-release.apk"
+echo "Next (docs/RELEASE_SIGNING.md): while phones still run 1.0.0, re-sign with"
+echo "  scripts/signing/sign_with_rotation.sh, then always check with"
+echo "  scripts/signing/verify_apk_signature.sh <apk>"

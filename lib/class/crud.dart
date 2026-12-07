@@ -6,6 +6,7 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
+import 'package:invontaire_local/auth/session.dart';
 import 'package:invontaire_local/constant/app_config.dart';
 import 'package:invontaire_local/controoler/app_controller.dart';
 
@@ -33,9 +34,43 @@ class ApiResponse {
   final ApiFailure failure;
   final String? error;
 
-  const ApiResponse({required this.statusCode, this.body, this.failure = ApiFailure.none, this.error});
+  /// Response headers (lower-case names).
+  final Map<String, String> headers;
 
-  const ApiResponse.failed(this.failure, [this.error]) : statusCode = 0, body = null;
+  const ApiResponse({required this.statusCode, this.body, this.failure = ApiFailure.none, this.error, this.headers = const {}});
+
+  const ApiResponse.failed(this.failure, [this.error]) : statusCode = 0, body = null, headers = const {};
+
+  /// Server-requested wait (HTTP Retry-After in seconds, or a `retry_after`
+  /// body field). Null when the server did not ask for one.
+  Duration? get retryAfter {
+    if (!answered) return null;
+    final raw = headers['retry-after'];
+    final fromHeader = raw == null ? null : int.tryParse(raw.trim());
+    if (fromHeader != null) return Duration(seconds: fromHeader.clamp(0, 3600));
+    if (raw != null) {
+      // HTTP-date form.
+      try {
+        final at = HttpDate.parse(raw);
+        final d = at.difference(DateTime.now());
+        return d.isNegative ? Duration.zero : (d > const Duration(hours: 1) ? const Duration(hours: 1) : d);
+      } catch (_) {}
+    }
+    final b = body;
+    if (b is Map && b['retry_after'] is num) return Duration(seconds: (b['retry_after'] as num).toInt().clamp(0, 3600));
+    return null;
+  }
+
+  /// HTTP 429: too many requests from this employee / phone.
+  bool get isRateLimited => answered && statusCode == 429;
+
+  /// The employee's personal token is missing, expired or revoked: they must
+  /// log in again (distinct from a refused shared API key).
+  bool get isSessionRejected {
+    if (!answered || statusCode != 401) return false;
+    final c = code;
+    return c == 'token_required' || c == 'invalid_token';
+  }
 
   bool get answered => failure == ApiFailure.none;
   bool get isSuccess => answered && (statusCode == 200 || statusCode == 201);
@@ -52,6 +87,7 @@ class ApiResponse {
     if (b is Map) {
       final code = b['code'];
       if (code == 'missing_api_key' || code == 'invalid_api_key') return true;
+      if (code != null) return false;
       final msg = (b['message'] ?? '').toString().toLowerCase();
       if (msg.contains('api key')) return true;
     }
@@ -81,11 +117,24 @@ class Crud {
 
   final http.Client? _client;
 
+  /// Headers without identity (health probe). Every API request uses
+  /// [requestHeaders], which adds the employee's token.
   static const Map<String, String> headers = {
     'Content-Type': 'application/json',
     'Accept': 'application/json',
     'X-API-KEY': AppConfig.apiKey,
   };
+
+  /// Shared key + the logged-in employee's personal token + this phone's id.
+  static Map<String, String> get requestHeaders {
+    final session = SessionManager.instance;
+    final token = session.token;
+    return {
+      ...headers,
+      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+      if (session.deviceId != null) 'X-Device-Id': session.deviceId!,
+    };
+  }
 
   /// Per-request timeout. Uploads used to have none, so a stalled connection
   /// could block synchronization forever.
@@ -104,9 +153,9 @@ class Crud {
   }
 
   Future<ApiResponse> post(String linkurl, Map<String, dynamic> data) =>
-      _send(() => (_client?.post ?? http.post)(Uri.parse(linkurl), headers: headers, body: jsonEncode(data)), linkurl);
+      _send(() => (_client?.post ?? http.post)(Uri.parse(linkurl), headers: requestHeaders, body: jsonEncode(data)), linkurl);
 
-  Future<ApiResponse> get(String linkurl) => _send(() => (_client?.get ?? http.get)(Uri.parse(linkurl), headers: headers), linkurl);
+  Future<ApiResponse> get(String linkurl) => _send(() => (_client?.get ?? http.get)(Uri.parse(linkurl), headers: requestHeaders), linkurl);
 
   Future<ApiResponse> _send(Future<http.Response> Function() request, String url) async {
     if (!AppConfig.isApiKeyConfigured) {
@@ -116,7 +165,7 @@ class Crud {
     ApiResponse result;
     try {
       final response = await request().timeout(requestTimeout);
-      result = ApiResponse(statusCode: response.statusCode, body: await _decode(response.body));
+      result = ApiResponse(statusCode: response.statusCode, body: await _decode(response.body), headers: response.headers);
       debugPrint('HTTP ${response.statusCode} $url (${response.body.length} bytes)');
     } on TimeoutException catch (e) {
       result = ApiResponse.failed(ApiFailure.timeout, e.toString());

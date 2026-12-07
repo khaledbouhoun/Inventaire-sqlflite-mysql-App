@@ -26,7 +26,14 @@ class Device {
   final String path;
   bool reachable = true;
 
-  static Future<Device> create(FakeServer server, {String? path}) async {
+  /// Employee logged in on this phone (sends their token). Only meaningful
+  /// when the device was created with [user] (scoped sync).
+  int? user;
+
+  /// [user]: the phone runs like the app, logged in as that employee: only
+  /// their records are uploaded, with their token. Without it every pending
+  /// record is uploaded without a token (legacy behaviour).
+  static Future<Device> create(FakeServer server, {String? path, int? user, DateTime Function()? clock}) async {
     final file = path ?? p.join((await Directory.systemTemp.createTemp('inv_dev_')).path, 'db.sqlite');
     final db = await openTestDb(file);
     final api = FakeApi(server);
@@ -36,9 +43,27 @@ class Device {
       api: api,
       canReachServer: () async => device.reachable && !api.offline,
       enableTimers: false,
+      currentUserNo: user == null ? null : () => device.user,
+      clock: clock,
     );
     device = Device._(db, api, sync, file);
+    if (user != null) device.login(user);
     return device;
+  }
+
+  /// The employee logs in on this phone (new token).
+  void login(int usrNo) {
+    user = usrNo;
+    api
+      ..actingAs = usrNo
+      ..tokenValid = true;
+    sync.sessionExpired.value = false;
+  }
+
+  /// Logout: token forgotten; local data kept.
+  void logout() {
+    user = null;
+    api.actingAs = null;
   }
 
   Future<void> close() async => (await db.database).close();

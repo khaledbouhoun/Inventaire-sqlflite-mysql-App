@@ -18,6 +18,8 @@ class AppLink {
   static const String users = "$server/user"; // GET all users, POST register
   static const String login = "$server/user/login";
   static const String logout = "$server/user/logout";
+  static const String userDirectory = "$server/user/directory"; // names only (login screen)
+  static const String me = "$server/user/me"; // the logged-in employee
 
   // ===============================
   // Product Endpoints

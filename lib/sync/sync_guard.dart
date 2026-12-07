@@ -84,7 +84,8 @@ String pendingWarningMessage(SyncCounts c, LeaveAction action) {
   final verb = action == LeaveAction.logout ? 'vous déconnecter' : 'quitter';
   return '${parts.join('\n')}\n\n'
       'Ces données ne sont pas encore sur le serveur. Elles restent enregistrées sur ce téléphone '
-      'et seront envoyées automatiquement dès que la connexion le permettra.\n\n'
+      '${action == LeaveAction.logout ? 'et seront envoyées automatiquement quand le même employé se reconnectera sur ce téléphone' : 'et seront envoyées automatiquement à la prochaine ouverture de l\'application'} '
+      '(avec une connexion au serveur).\n\n'
       'Attention : elles seront définitivement perdues si les données de l\'application sont effacées '
       'ou si l\'application est désinstallée.\n\nVoulez-vous vraiment $verb ?';
 }

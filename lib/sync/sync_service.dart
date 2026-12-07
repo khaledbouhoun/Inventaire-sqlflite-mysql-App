@@ -41,7 +41,11 @@ class SyncService extends GetxService {
     Future<SyncAbort?> Function()? preflight,
     this.onLastSuccess,
     this.enableTimers = true,
-  }) : _preflight = preflight ?? (() async => await canReachServer() ? null : SyncAbort.offline);
+    int? Function()? currentUserNo,
+    DateTime Function()? clock,
+  }) : _preflight = preflight ?? (() async => await canReachServer() ? null : SyncAbort.offline),
+       _currentUserNo = currentUserNo,
+       _clock = clock ?? DateTime.now;
 
   final DBHelper db;
   final SyncApi api;
@@ -49,6 +53,17 @@ class SyncService extends GetxService {
   final Future<SyncAbort?> Function() _preflight;
   final void Function(DateTime)? onLastSuccess;
   final bool enableTimers;
+
+  /// The employee logged in on this phone. Their inventory and QR records
+  /// are the only ones uploaded (the server refuses another employee's
+  /// records). Null provider: every pending record is sent (tests, old
+  /// behaviour). Provider returning null: nobody logged in, nothing is sent.
+  final int? Function()? _currentUserNo;
+  final DateTime Function() _clock;
+
+  /// No request is sent before this time (server Retry-After).
+  DateTime? _notBefore;
+  DateTime? get notBefore => _notBefore;
 
   // ---------------- Observable state (UI) ----------------
   final RxBool isSyncing = false.obs;
@@ -61,6 +76,9 @@ class SyncService extends GetxService {
   /// The API key was refused: automatic sync is paused until it is fixed.
   final RxBool authBlocked = false.obs;
 
+  /// The employee's token was refused: paused until they log in again.
+  final RxBool sessionExpired = false.obs;
+
   // ---------------- Queue ----------------
   Future<SyncReport>? _running;
   bool _again = false;
@@ -68,6 +86,7 @@ class SyncService extends GetxService {
   Timer? _retryTimer;
   int _retryAttempt = 0;
   Timer? _periodic;
+  Timer? _waitTimer;
 
   /// While pending work exists, a pass is attempted at least this often.
   static const Duration periodicInterval = Duration(minutes: 2);
@@ -86,6 +105,7 @@ class SyncService extends GetxService {
   void onClose() {
     _periodic?.cancel();
     _retryTimer?.cancel();
+    _waitTimer?.cancel();
     super.onClose();
   }
 
@@ -113,6 +133,14 @@ class SyncService extends GetxService {
     if (force) authBlocked.value = false;
     if (authBlocked.value) {
       return Future.value(SyncReport()..aborted = SyncAbort.unauthorized);
+    }
+    if (sessionExpired.value) {
+      return Future.value(SyncReport()..aborted = SyncAbort.sessionExpired);
+    }
+    // The server asked us to wait: even a manual retry respects it.
+    if (_notBefore != null && _clock().isBefore(_notBefore!)) {
+      _scheduleAfterWait();
+      return Future.value(SyncReport()..aborted = SyncAbort.rateLimited);
     }
     debugPrint('Sync requested ($reason)${_running != null ? ' — queued after current pass' : ''}');
     if (_running != null) {
@@ -148,8 +176,13 @@ class SyncService extends GetxService {
   }
 
   void _afterPass(SyncReport r) {
-    if (r.aborted == SyncAbort.unauthorized) {
+    if (r.aborted == SyncAbort.unauthorized || r.aborted == SyncAbort.sessionExpired || r.aborted == SyncAbort.sessionRequired) {
       _cancelRetry();
+      return;
+    }
+    if (r.aborted == SyncAbort.rateLimited) {
+      _cancelRetry();
+      _scheduleAfterWait();
       return;
     }
     if (r.aborted == SyncAbort.offline || r.retryLater > 0) {
@@ -181,6 +214,25 @@ class SyncService extends GetxService {
     _retryTimer = null;
   }
 
+  /// One pass right after the server's Retry-After delay, not before.
+  void _scheduleAfterWait() {
+    if (!enableTimers || _notBefore == null || (_waitTimer?.isActive ?? false)) return;
+    var delay = _notBefore!.difference(_clock());
+    if (delay.isNegative) delay = Duration.zero;
+    debugPrint('Sync paused by the server for ${delay.inSeconds}s');
+    _waitTimer = Timer(delay + const Duration(milliseconds: 50), () {
+      _waitTimer = null;
+      requestSync(reason: 'retry_after');
+    });
+  }
+
+  /// A new login (same or another employee): resume sending.
+  void onSessionStarted() {
+    sessionExpired.value = false;
+    if (lastError.value != null && lastError.value!.startsWith('Session')) lastError.value = null;
+    requestSync(reason: 'login');
+  }
+
   /// Called when connectivity comes back: retry now, reset the backoff.
   void onConnectivityRestored() {
     _retryAttempt = 0;
@@ -208,10 +260,17 @@ class SyncService extends GetxService {
 
   // ================= One pass =================
 
+  /// Employee whose records are uploaded (null: all, see [_currentUserNo]).
+  int? get _scopeUser => _currentUserNo?.call();
+
   Future<SyncReport> _runOnce() async {
     final report = SyncReport();
     await refreshCounts();
     if (counts.value.pending == 0) return report;
+    if (_currentUserNo != null && _currentUserNo() == null) {
+      report.aborted = SyncAbort.sessionRequired;
+      return report;
+    }
     final blocked = await _preflight();
     if (blocked == SyncAbort.unauthorized) {
       report.aborted = SyncAbort.unauthorized;
@@ -233,6 +292,11 @@ class SyncService extends GetxService {
     if (report.aborted == SyncAbort.unauthorized) {
       authBlocked.value = true;
       lastError.value = 'Clé API refusée par le serveur : synchronisation suspendue.';
+    } else if (report.aborted == SyncAbort.sessionExpired) {
+      sessionExpired.value = true;
+      lastError.value = 'Session expirée : reconnectez-vous pour envoyer vos saisies (elles restent sur le téléphone).';
+    } else if (report.aborted == SyncAbort.rateLimited) {
+      lastError.value = 'Serveur occupé : nouvel essai automatique dans quelques instants.';
     } else if (report.aborted == SyncAbort.offline) {
       lastError.value = 'Connexion perdue pendant l\'envoi : nouvel essai automatique.';
     } else if (report.retryLater > 0) {
@@ -249,6 +313,16 @@ class SyncService extends GetxService {
     switch (d.kind) {
       case SyncDecisionKind.unauthorized:
         report.aborted = SyncAbort.unauthorized;
+        return true;
+      case SyncDecisionKind.sessionExpired:
+        report.aborted = SyncAbort.sessionExpired;
+        report.retryLater++;
+        return true;
+      case SyncDecisionKind.rateLimited:
+        // Stop at once: every further request would be refused too.
+        _notBefore = _clock().add(d.retryAfter ?? defaultRateLimitWait);
+        report.aborted = SyncAbort.rateLimited;
+        report.retryLater++;
         return true;
       case SyncDecisionKind.offline:
         report.aborted = SyncAbort.offline;
@@ -286,7 +360,7 @@ class SyncService extends GetxService {
   }
 
   Future<void> _uploadGestQr(SyncReport report) async {
-    for (final g in await db.getPendingGestQr()) {
+    for (final g in await db.getPendingGestQr(usrNo: _scopeUser)) {
       final res = await api.uploadGestQr(g);
       var d = classifyUpload(res);
       int? serverNo = _serverGestQrNo(res, g);
@@ -360,7 +434,7 @@ class SyncService extends GetxService {
   }
 
   Future<void> _uploadInventory(SyncReport report) async {
-    for (final line in await db.getPendingInvontaies()) {
+    for (final line in await db.getPendingInvontaies(usrNo: _scopeUser)) {
       if (line.invNo == null) continue;
       if ((line.invUuid ?? '').isEmpty) {
         line.invUuid = newUuid();

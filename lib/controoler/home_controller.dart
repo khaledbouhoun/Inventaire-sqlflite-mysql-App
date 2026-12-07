@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
+import 'package:invontaire_local/auth/session.dart';
 import 'package:invontaire_local/class/crud.dart';
 import 'package:invontaire_local/constant/linkapi.dart';
 import 'package:invontaire_local/controoler/app_controller.dart';
@@ -37,8 +38,9 @@ class HomeController extends GetxController with WidgetsBindingObserver {
   @override
   void onInit() {
     super.onInit();
-    final args = Get.arguments ?? <String, dynamic>{};
-    user = args['user'] as User?;
+    final args = Get.arguments is Map ? Get.arguments as Map : const {};
+    // Opened after login, or directly at startup from the stored session.
+    user = args['user'] as User? ?? SessionManager.instance.current?.toUser();
 
     if (user == null) {
       debugPrint("Warning: Missing user (null). Returning to Login.");
@@ -133,12 +135,16 @@ class HomeController extends GetxController with WidgetsBindingObserver {
   Future<void> refreshEmployeeContext() async {
     final current = user;
     if (current == null) return;
-    final res = await crud.get(AppLink.users);
-    if (!res.isSuccess || res.body is! List) return;
-    final fresh = (res.body as List).whereType<Map>().map((e) => User.fromJson(Map<String, dynamic>.from(e))).where(
-      (u) => u.usrNo == current.usrNo,
-    ).firstOrNull;
-    if (fresh == null) return;
+    final res = await crud.get(AppLink.me);
+    if (res.isSessionRejected) {
+      appController.onSessionRejected();
+      return;
+    }
+    if (!res.isSuccess || res.body is! Map) return;
+    final fresh = User.fromJson(Map<String, dynamic>.from(res.body as Map));
+    if (fresh.usrNo != current.usrNo) return;
+    final session = SessionManager.instance.current;
+    if (session != null) await SessionManager.instance.update(session.withUser(fresh));
     final change = EmployeeContextChange.between(current, fresh);
     final namesChanged =
         fresh.usrNom != current.usrNom || fresh.usrLempNom != current.usrLempNom || fresh.usrPntgNom != current.usrPntgNom;
@@ -188,10 +194,12 @@ class HomeController extends GetxController with WidgetsBindingObserver {
     }
   }
 
-  /// Logout keeps every local record (pending ones are sent later, whoever is
-  /// logged in); it only warns when something has not reached the server.
+  /// Logout keeps every local record (pending ones are sent when the same
+  /// employee logs in again on this phone); it revokes the token and warns
+  /// when something has not reached the server.
   Future<void> onLogout() async {
     if (await SyncGuard.confirmLeave(LeaveAction.logout)) {
+      await appController.endSession();
       Get.offAll(() => const Login());
     }
   }

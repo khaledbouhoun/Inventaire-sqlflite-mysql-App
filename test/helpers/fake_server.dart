@@ -20,14 +20,24 @@ class FakeServer {
   /// Old server (before the sync deployment): 409 without the record.
   bool legacyGestQr409 = false;
 
+  /// Requests without a personal token are refused (401 token_required), as
+  /// on the production server once ALLOW_LEGACY_CLIENTS is off.
+  bool requireToken = false;
+
   void addProduct(String no, String nom, {String? qr}) => products[no] = {'prd_no': no, 'prd_nom': nom, 'prd_qr': qr, 'prd_qte': null};
 
   String _key(Map<String, dynamic> b) => '${b['inv_lemp_no']}|${b['inv_pntg_no']}|${b['inv_usr_no']}|${b['inv_prd_no']}';
 
   ApiResponse _unauth() => const ApiResponse(statusCode: 401, body: {'code': 'invalid_api_key', 'message': 'Unauthorized: Invalid or missing API key.'});
 
-  ApiResponse postGestQr(Map<String, dynamic> b) {
+  static const forbiddenEmployee = ApiResponse(
+    statusCode: 403,
+    body: {'status': 'error', 'code': 'forbidden_employee', 'message': 'This record belongs to another employee.'},
+  );
+
+  ApiResponse postGestQr(Map<String, dynamic> b, {int? actor}) {
     if (!apiKeyValid) return _unauth();
+    if (actor != null && b['gqr_usr_no'] != actor) return forbiddenEmployee;
     if (!products.containsKey(b['gqr_prd_no'])) {
       return const ApiResponse(
         statusCode: 422,
@@ -66,9 +76,16 @@ class FakeServer {
     return ApiResponse(statusCode: 201, body: {'status': 'success', 'data': row});
   }
 
-  ApiResponse postInventory(Map<String, dynamic> b) {
+  /// [actor]: employee of the token (null: legacy client, shared key only).
+  ApiResponse postInventory(Map<String, dynamic> b, {int? actor}) {
     if (!apiKeyValid) return _unauth();
+    // Never trust inv_usr_no: it must be the authenticated employee.
+    if (actor != null && b['inv_usr_no'] != actor) return forbiddenEmployee;
     final errors = <String, List<String>>{};
+    if (actor != null && (b['inv_uuid'] ?? '') == '') errors['inv_uuid'] = ['The inv uuid field is required.'];
+    if ((b['inv_uuid'] ?? '') != '' && b['inv_client_rev'] is! int) {
+      errors['inv_client_rev'] = ['The inv client rev field is required when inv uuid is present.'];
+    }
     if (b['inv_qte'] is! num) errors['inv_qte'] = ['The inv qte field must be a number.'];
     if ((b['inv_exp'] ?? '').toString().isEmpty) errors['inv_exp'] = ['The inv exp field is required.'];
     if (!products.containsKey(b['inv_prd_no'])) errors['inv_prd_no'] = ['The selected inv prd no is invalid.'];
@@ -80,7 +97,7 @@ class FakeServer {
     final clientRev = b['inv_client_rev'] as int?;
     final existing = inventory[key];
     if (existing == null) {
-      final row = {..._identity(b), 'inv_no': ++_invSeq, 'inv_exp': b['inv_exp'], 'inv_qte': (b['inv_qte'] as num).toDouble(), 'inv_date': b['inv_date'], 'inv_rev': 1, 'inv_uuid': uuid, 'inv_client_rev': clientRev};
+      final row = {..._identity(b), 'inv_no': ++_invSeq, 'inv_exp': b['inv_exp'], 'inv_qte': (b['inv_qte'] as num).toDouble(), 'inv_date': b['inv_date'], 'inv_rev': 1, 'inv_uuid': uuid, 'inv_client_rev': clientRev, 'inv_updated_at': _stamp(), 'inv_corrected': false};
       inventory[key] = row;
       return ApiResponse(statusCode: 201, body: {'status': 'success', 'code': 'created', 'data': Map.of(row)});
     }
@@ -94,12 +111,15 @@ class FakeServer {
       } else if (b['base_rev'] != rev) {
         return ApiResponse(statusCode: 409, body: {'status': 'error', 'code': 'stale_revision', 'data': Map.of(existing)});
       }
+    } else if (existing['inv_corrected'] == true) {
+      return ApiResponse(statusCode: 409, body: {'status': 'error', 'code': 'correction_protected', 'data': Map.of(existing)});
     } else if (existing['inv_uuid'] != null) {
-      return ApiResponse(statusCode: 409, body: {'status': 'error', 'code': 'stale_revision', 'data': Map.of(existing)});
+      return ApiResponse(statusCode: 409, body: {'status': 'error', 'code': 'upgrade_required', 'data': Map.of(existing)});
     }
     existing
       ..['inv_exp'] = b['inv_exp']
       ..['inv_qte'] = (b['inv_qte'] as num).toDouble()
+      ..['inv_updated_at'] = _stamp()
       ..['inv_rev'] = rev + 1
       ..['inv_uuid'] = uuid
       ..['inv_client_rev'] = clientRev;
@@ -113,10 +133,15 @@ class FakeServer {
     'inv_prd_no': b['inv_prd_no'],
   };
 
-  /// Back-office correction (POST /invontaies/{id}).
+  int _clock = 0;
+  String _stamp() => DateTime.utc(2026, 12, 1, 10).add(Duration(minutes: ++_clock)).toIso8601String();
+
+  /// Back-office correction (POST /invontaies/{id}): marked as corrected.
   void adminCorrect(String key, String exp, double qte) {
     final row = inventory[key]!;
     row
+      ..['inv_corrected'] = true
+      ..['inv_updated_at'] = _stamp()
       ..['inv_exp'] = exp
       ..['inv_qte'] = qte
       ..['inv_rev'] = (row['inv_rev'] as int) + 1
@@ -148,6 +173,21 @@ class FakeApi implements SyncApi {
   /// Optional pause inside uploads (to test concurrent requests).
   Completer<void>? gate;
 
+  /// Employee whose personal token this phone sends (null: no token).
+  int? actingAs;
+
+  /// False: the token was revoked / expired (401 invalid_token).
+  bool tokenValid = true;
+
+  static const sessionRejected = ApiResponse(
+    statusCode: 401,
+    body: {'status': 'error', 'code': 'invalid_token', 'message': 'Session expired or invalid: please log in again.'},
+  );
+  static const tokenRequired = ApiResponse(
+    statusCode: 401,
+    body: {'status': 'error', 'code': 'token_required', 'message': 'Authentication required.'},
+  );
+
   static const network = ApiResponse.failed(ApiFailure.network, 'SocketException');
 
   Future<ApiResponse> _call(String name, ApiResponse Function() real) async {
@@ -159,6 +199,8 @@ class FakeApi implements SyncApi {
     if (at != null) return at;
     final queue = injected[name];
     if (queue != null && queue.isNotEmpty) return queue.removeAt(0);
+    if (actingAs != null && !tokenValid) return sessionRejected;
+    if (actingAs == null && server.requireToken) return tokenRequired;
     final r = real();
     if (loseAnswerOf.remove(name)) return const ApiResponse.failed(ApiFailure.timeout, 'answer lost');
     return r;
@@ -181,7 +223,7 @@ class FakeApi implements SyncApi {
       'gqr_usr_no': qr.gqrUsrNo,
       'gqr_prd_no': qr.gqrPrdNo,
       'gqr_date': qr.gqrDate?.toIso8601String(),
-    }),
+    }, actor: actingAs),
   );
 
   @override
@@ -191,7 +233,7 @@ class FakeApi implements SyncApi {
   });
 
   @override
-  Future<ApiResponse> uploadInventory(Invontaie line) => _call('uploadInventory', () => server.postInventory(line.toUploadJson()));
+  Future<ApiResponse> uploadInventory(Invontaie line) => _call('uploadInventory', () => server.postInventory(line.toUploadJson(), actor: actingAs));
 
   @override
   Future<ApiResponse> fetchProducts() => _call('fetchProducts', () => ApiResponse(statusCode: 200, body: server.products.values.map(Map.of).toList()));

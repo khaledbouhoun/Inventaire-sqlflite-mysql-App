@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:invontaire_local/auth/session.dart';
 import 'package:invontaire_local/class/api_messages.dart';
 import 'package:invontaire_local/class/crud.dart';
 import 'package:invontaire_local/constant/linkapi.dart'; // Assumed to contain base API link
@@ -57,7 +58,8 @@ class LoginController extends GetxController {
     _fetchingUsers = true;
     try {
       isLoading.value = true;
-      final response = await crud.get(AppLink.users);
+      // Names only: assignments and roles need a personal token.
+      final response = await crud.get(AppLink.userDirectory);
 
       if (response.isSuccess && response.body is List) {
         users.value = (response.body as List)
@@ -102,12 +104,18 @@ class LoginController extends GetxController {
           'usr_nom': selectedUser.value!.usrNom,
           'usr_pas': passwordController.text, // Send plain password to server
           'remember': false,
+          // Asks the server for this employee's personal token.
+          'device_name': SessionManager.instance.deviceName,
         };
 
         final response = await crud.post(AppLink.login, loginData);
 
-        if (response.statusCode == 200) {
+        final session = response.statusCode == 200 ? Session.fromLoginAnswer(response.body, selected: selectedUser.value) : null;
+        if (session != null) {
           appController.markOnline();
+          await SessionManager.instance.start(session);
+          passwordController.clear();
+          appController.sync.onSessionStarted();
           // The login answer carries the CURRENT emplacement / round.
           final user = _mergeLoginAnswer(selectedUser.value!, response.body);
           Get.off(() => Home(), arguments: {'user': user, 'success': true});

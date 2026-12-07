@@ -20,3 +20,5 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 flutter build apk --release --dart-define-from-file=env.json @args
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Host 'APK: build\app\outputs\flutter-apk\app-release.apk'
+Write-Host 'Next (docs/RELEASE_SIGNING.md): while phones still run 1.0.0, re-sign with the key-rotation'
+Write-Host 'step, then always check the certificates before distributing the APK.'

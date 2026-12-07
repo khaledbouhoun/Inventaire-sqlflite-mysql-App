@@ -4,6 +4,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
+import 'package:invontaire_local/auth/session.dart';
 import 'package:invontaire_local/class/crud.dart';
 import 'package:invontaire_local/constant/app_config.dart';
 import 'package:invontaire_local/constant/linkapi.dart';
@@ -12,6 +13,7 @@ import 'package:invontaire_local/main.dart';
 import 'package:invontaire_local/sync/sync_api.dart';
 import 'package:invontaire_local/sync/sync_models.dart';
 import 'package:invontaire_local/sync/sync_service.dart';
+import 'package:invontaire_local/view/screen/login.dart';
 
 /// What the API answered to the last probe / request.
 enum ServerStatus {
@@ -86,6 +88,8 @@ class AppController extends GetxController with WidgetsBindingObserver {
         canReachServer: verifyOnline,
         preflight: _syncPreflight,
         onLastSuccess: _saveLastSync,
+        // Only the logged-in employee's records are sent with their token.
+        currentUserNo: () => SessionManager.instance.currentUserNo,
       ),
       permanent: true,
     );
@@ -97,8 +101,53 @@ class AppController extends GetxController with WidgetsBindingObserver {
       countInvontaies.value = c.pendingInventory;
       countFailed.value = c.failed;
     });
+    ever<bool>(sync.sessionExpired, (expired) {
+      if (expired) onSessionRejected();
+    });
     _initDB();
     _initConnectivityListener();
+  }
+
+  bool _sessionDialogShown = false;
+
+  /// The server refused the employee's token (expired / revoked). Local data
+  /// is kept; the employee is asked to log in again.
+  void onSessionRejected() {
+    sync.sessionExpired.value = true;
+    if (_sessionDialogShown || Get.context == null) return;
+    _sessionDialogShown = true;
+    Get.dialog(
+      AlertDialog(
+        title: const Text('Session expirée'),
+        content: const Text(
+          'Votre session a expiré. Vos saisies restent enregistrées sur ce téléphone '
+          'et seront envoyées après votre reconnexion.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Get.back(), child: const Text('Plus tard')),
+          FilledButton(
+            onPressed: () async {
+              Get.back();
+              await SessionManager.instance.end();
+              Get.offAll(() => const Login());
+            },
+            child: const Text('Se reconnecter'),
+          ),
+        ],
+      ),
+      barrierDismissible: false,
+    ).whenComplete(() => _sessionDialogShown = false);
+  }
+
+  /// Logout: revokes the token on the server when reachable (best effort),
+  /// then forgets it. Local data, pending records included, is kept.
+  Future<void> endSession() async {
+    if (SessionManager.instance.hasValidToken) {
+      try {
+        await Get.find<Crud>().post(AppLink.logout, const {}).timeout(const Duration(seconds: 5));
+      } catch (_) {}
+    }
+    await SessionManager.instance.end();
   }
 
   /// Tells the sync queue whether it may send, and if not, why.
@@ -237,7 +286,7 @@ class AppController extends GetxController with WidgetsBindingObserver {
   Future<ServerStatus> probeServer() async {
     if (!AppConfig.isApiKeyConfigured) return ServerStatus.notConfigured;
     try {
-      final response = await http.get(Uri.parse(AppLink.test), headers: Crud.headers).timeout(probeTimeout);
+      final response = await http.get(Uri.parse(AppLink.test), headers: Crud.requestHeaders).timeout(probeTimeout);
       if (response.statusCode == 200) return ServerStatus.ok;
       if (response.statusCode == 401 || response.statusCode == 403) return ServerStatus.unauthorized;
       return ServerStatus.serverError;

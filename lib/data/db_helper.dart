@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:invontaire_local/data/model/gestqr.dart';
+import 'package:invontaire_local/data/model/conflict_history.dart';
 import 'package:invontaire_local/data/model/invontaie_model.dart';
 import 'package:invontaire_local/data/model/product_model.dart';
 import 'package:invontaire_local/sync/sync_models.dart';
@@ -28,7 +29,7 @@ class DBHelper {
   /// File name of the local database. The old backup code used another name
   /// ('InvontaireData.db') and therefore never exported anything.
   static const String databaseName = 'zakawatt_inventaire_Database.db';
-  static const int schemaVersion = 3;
+  static const int schemaVersion = 4;
 
   Database? _db;
   Future<Database>? _opening;
@@ -101,6 +102,7 @@ class DBHelper {
       )
     ''');
     await _migrateToV3(db, freshInstall: true);
+    await _migrateToV4(db);
   }
 
   static Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
@@ -110,6 +112,40 @@ class DBHelper {
     if (oldVersion < 3) {
       await _migrateToV3(db, freshInstall: false);
     }
+    if (oldVersion < 4) {
+      await _migrateToV4(db);
+    }
+  }
+
+  /// v4: server metadata shown during a conflict + history of the values an
+  /// employee discarded when resolving one (so a wrong choice can be undone).
+  /// Additive only.
+  static Future<void> _migrateToV4(Database db) async {
+    await _addColumn(db, 'invontaie', 'inv_server_updated_at TEXT');
+    await _addColumn(db, 'invontaie', 'inv_server_corrected INTEGER DEFAULT 0');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS conflict_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        inv_no INTEGER,
+        inv_usr_no INTEGER,
+        inv_lemp_no INTEGER,
+        inv_lemp_nom TEXT,
+        inv_pntg_no INTEGER,
+        inv_pntg_nom TEXT,
+        inv_prd_no TEXT,
+        inv_prd_nom TEXT,
+        action TEXT,
+        discarded_exp TEXT,
+        discarded_qte REAL,
+        kept_exp TEXT,
+        kept_qte REAL,
+        server_rev INTEGER,
+        server_corrected INTEGER DEFAULT 0,
+        created_at TEXT,
+        restored_at TEXT
+      )
+    ''');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_conflict_history_usr ON conflict_history(inv_usr_no)');
   }
 
   static Future<bool> _hasColumn(DatabaseExecutor db, String table, String column) async {
@@ -182,13 +218,14 @@ class DBHelper {
     return rows.map(GestQr.fromJson).toList();
   }
 
-  /// Every QR waiting for upload on this device (all employees), oldest first.
-  Future<List<GestQr>> getPendingGestQr() async {
+  /// QR records waiting for upload, oldest first: those of [usrNo], or of
+  /// every employee of this device when null.
+  Future<List<GestQr>> getPendingGestQr({int? usrNo}) async {
     final db = await database;
     final rows = await db.query(
       'gestqr',
-      where: 'is_uploaded = ?',
-      whereArgs: [SyncState.pending],
+      where: usrNo == null ? 'is_uploaded = ?' : 'is_uploaded = ? AND gqr_usr_no = ?',
+      whereArgs: [SyncState.pending, if (usrNo != null) usrNo],
       orderBy: 'gqr_date, gqr_no',
     );
     return rows.map(GestQr.fromJson).toList();
@@ -535,21 +572,28 @@ class DBHelper {
     return rows.isEmpty ? null : Invontaie.fromJson(rows.first);
   }
 
-  /// Every inventory line waiting for upload on this device, oldest first.
-  Future<List<Invontaie>> getPendingInvontaies() async {
+  /// Inventory lines waiting for upload, oldest first: those of [usrNo], or
+  /// of every employee of this device when null.
+  Future<List<Invontaie>> getPendingInvontaies({int? usrNo}) async {
     final db = await database;
     final rows = await db.query(
       'invontaie',
-      where: 'is_uploaded = ?',
-      whereArgs: [SyncState.pending],
+      where: usrNo == null ? 'is_uploaded = ?' : 'is_uploaded = ? AND inv_usr_no = ?',
+      whereArgs: [SyncState.pending, if (usrNo != null) usrNo],
       orderBy: 'inv_no',
     );
     return rows.map(Invontaie.fromJson).toList();
   }
 
-  Future<List<Invontaie>> getFailedInvontaies() async {
+  /// Refused lines of [usrNo] (every employee when null).
+  Future<List<Invontaie>> getFailedInvontaies({int? usrNo}) async {
     final db = await database;
-    final rows = await db.query('invontaie', where: 'is_uploaded = ?', whereArgs: [SyncState.failed], orderBy: 'inv_no');
+    final rows = await db.query(
+      'invontaie',
+      where: usrNo == null ? 'is_uploaded = ?' : 'is_uploaded = ? AND inv_usr_no = ?',
+      whereArgs: [SyncState.failed, if (usrNo != null) usrNo],
+      orderBy: 'inv_no',
+    );
     return rows.map(Invontaie.fromJson).toList();
   }
 
@@ -591,6 +635,8 @@ class DBHelper {
           'inv_server_qte': null,
           'inv_server_exp': null,
           'inv_server_rev': null,
+          'inv_server_updated_at': null,
+          'inv_server_corrected': 0,
           'retry_count': 0,
         },
         where: 'inv_no = ? AND inv_client_rev = ?',
@@ -629,6 +675,8 @@ class DBHelper {
         if (server != null) 'inv_server_qte': server.invQte,
         if (server != null) 'inv_server_exp': server.invExp,
         if (server != null) 'inv_server_rev': server.invRev,
+        if (server != null) 'inv_server_updated_at': server.invServerUpdatedAt?.toIso8601String(),
+        if (server != null) 'inv_server_corrected': server.invServerCorrected ? 1 : 0,
         if (server?.invServerNo != null) 'inv_server_no': server!.invServerNo,
       },
       where: 'inv_no = ? AND inv_client_rev = ?',
@@ -646,66 +694,202 @@ class DBHelper {
   }
 
   /// Conflict resolution — "keep my value": resend it, based on the server
-  /// revision the employee has now seen.
-  Future<void> resolveConflictKeepLocal(Invontaie line) async {
-    final db = await database;
-    await db.update(
-      'invontaie',
-      {
-        'is_uploaded': SyncState.pending,
-        'inv_rev': line.invServerRev ?? line.invRev,
-        'inv_client_rev': line.invClientRev + 1,
-        'sync_error': null,
-        'sync_error_code': null,
-        'inv_server_qte': null,
-        'inv_server_exp': null,
-        'inv_server_rev': null,
-        'retry_count': 0,
-      },
-      where: 'inv_no = ?',
-      whereArgs: [line.invNo],
-    );
-  }
+  /// revision the employee was shown. The server value it will replace is
+  /// recorded in [conflictHistory].
+  ///
+  /// Guarded: nothing changes unless the line still is, in the database, the
+  /// conflict the employee saw ([expectedClientRev] = local edit counter,
+  /// [expectedServerRev] = server revision shown) and belongs to [usrNo].
+  Future<ConflictResolution> resolveConflictKeepLocal(
+    int invNo, {
+    required int expectedClientRev,
+    required int? expectedServerRev,
+    required int usrNo,
+  }) => _resolveConflict(invNo, expectedClientRev, expectedServerRev, usrNo, keepLocal: true);
 
   /// Conflict resolution — "take the server value": the local value is
-  /// replaced by the server's (explicit decision of the employee).
-  Future<void> resolveConflictTakeServer(Invontaie line) async {
+  /// replaced by the server's, after it was saved in [conflictHistory]
+  /// (restorable with [restoreFromHistory]). Same guards as
+  /// [resolveConflictKeepLocal].
+  Future<ConflictResolution> resolveConflictTakeServer(
+    int invNo, {
+    required int expectedClientRev,
+    required int? expectedServerRev,
+    required int usrNo,
+  }) => _resolveConflict(invNo, expectedClientRev, expectedServerRev, usrNo, keepLocal: false);
+
+  Future<ConflictResolution> _resolveConflict(
+    int invNo,
+    int expectedClientRev,
+    int? expectedServerRev,
+    int usrNo, {
+    required bool keepLocal,
+  }) async {
     final db = await database;
-    await db.update(
-      'invontaie',
-      {
-        'is_uploaded': SyncState.synced,
-        'inv_qte': line.invServerQte,
-        'inv_exp': line.invServerExp,
-        'inv_rev': line.invServerRev,
+    return db.transaction((txn) async {
+      final rows = await txn.query('invontaie', where: 'inv_no = ?', whereArgs: [invNo], limit: 1);
+      if (rows.isEmpty) return ConflictResolution.notFound;
+      final line = Invontaie.fromJson(rows.first);
+      if (line.invUsrNo != usrNo) return ConflictResolution.forbidden;
+      final stillTheSameConflict =
+          line.isUploaded == SyncState.failed &&
+          line.syncErrorCode == SyncErrorCode.conflict &&
+          line.invClientRev == expectedClientRev &&
+          line.invServerRev == expectedServerRev;
+      if (!stillTheSameConflict) return ConflictResolution.stale;
+      if (!keepLocal && line.invServerRev == null) return ConflictResolution.stale;
+
+      await txn.insert('conflict_history', {
+        'inv_no': line.invNo,
+        'inv_usr_no': line.invUsrNo,
+        'inv_lemp_no': line.invLempNo,
+        'inv_lemp_nom': line.invLempNom,
+        'inv_pntg_no': line.invPntgNo,
+        'inv_pntg_nom': line.invPntgNom,
+        'inv_prd_no': line.invPrdNo,
+        'inv_prd_nom': line.invPrdNom,
+        'action': keepLocal ? ConflictHistoryEntry.keptLocal : ConflictHistoryEntry.tookServer,
+        'discarded_exp': keepLocal ? line.invServerExp : line.invExp,
+        'discarded_qte': keepLocal ? line.invServerQte : line.invQte,
+        'kept_exp': keepLocal ? line.invExp : line.invServerExp,
+        'kept_qte': keepLocal ? line.invQte : line.invServerQte,
+        'server_rev': line.invServerRev,
+        'server_corrected': line.invServerCorrected ? 1 : 0,
+        'created_at': _now(),
+      });
+
+      final cleared = <String, Object?>{
         'sync_error': null,
         'sync_error_code': null,
         'inv_server_qte': null,
         'inv_server_exp': null,
         'inv_server_rev': null,
+        'inv_server_updated_at': null,
+        'inv_server_corrected': 0,
         'retry_count': 0,
-      },
-      where: 'inv_no = ?',
-      whereArgs: [line.invNo],
+      };
+      final values = keepLocal
+          ? {
+              ...cleared,
+              'is_uploaded': SyncState.pending,
+              'inv_rev': line.invServerRev ?? line.invRev,
+              'inv_client_rev': line.invClientRev + 1,
+            }
+          : {
+              ...cleared,
+              'is_uploaded': SyncState.synced,
+              'inv_qte': line.invServerQte,
+              'inv_exp': line.invServerExp,
+              'inv_rev': line.invServerRev,
+            };
+      final n = await txn.update(
+        'invontaie',
+        values,
+        where: 'inv_no = ? AND inv_client_rev = ? AND is_uploaded = ?',
+        whereArgs: [invNo, expectedClientRev, SyncState.failed],
+      );
+      if (n != 1) throw StateError('conflict line changed during resolution');
+      return ConflictResolution.applied;
+    });
+  }
+
+  /// Values discarded while resolving conflicts, newest first ([usrNo] only).
+  Future<List<ConflictHistoryEntry>> getConflictHistory({required int usrNo, int limit = 100}) async {
+    final db = await database;
+    final rows = await db.query(
+      'conflict_history',
+      where: 'inv_usr_no = ?',
+      whereArgs: [usrNo],
+      orderBy: 'id DESC',
+      limit: limit,
     );
+    return rows.map(ConflictHistoryEntry.fromRow).toList();
+  }
+
+  /// Puts back the local value an employee discarded with "take the server
+  /// value": it becomes a new local edit (pending), based on the server
+  /// revision taken, so the normal conflict rules apply when it is sent.
+  Future<ConflictResolution> restoreFromHistory(int historyId, {required int usrNo}) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query('conflict_history', where: 'id = ?', whereArgs: [historyId], limit: 1);
+      if (rows.isEmpty) return ConflictResolution.notFound;
+      final h = ConflictHistoryEntry.fromRow(rows.first);
+      if (h.usrNo != usrNo) return ConflictResolution.forbidden;
+      if (h.action != ConflictHistoryEntry.tookServer || h.restoredAt != null || h.discardedExp == null) {
+        return ConflictResolution.stale;
+      }
+      final lines = await txn.query(
+        'invontaie',
+        where: 'inv_usr_no = ? AND inv_lemp_no = ? AND inv_pntg_no = ? AND inv_prd_no = ?',
+        whereArgs: [h.usrNo, h.lempNo, h.pntgNo, h.prdNo],
+        orderBy: 'CASE WHEN is_uploaded = 1 THEN 1 ELSE 0 END, inv_no DESC',
+        limit: 1,
+      );
+      if (lines.isEmpty) {
+        await txn.insert('invontaie', {
+          'inv_lemp_no': h.lempNo,
+          'inv_lemp_nom': h.lempNom,
+          'inv_pntg_no': h.pntgNo,
+          'inv_pntg_nom': h.pntgNom,
+          'inv_usr_no': h.usrNo,
+          'inv_prd_no': h.prdNo,
+          'inv_prd_nom': h.prdNom,
+          'inv_exp': h.discardedExp,
+          'inv_qte': h.discardedQte,
+          'inv_date': _now(),
+          'is_uploaded': SyncState.pending,
+          'inv_uuid': newUuid(),
+          'inv_client_rev': 1,
+          'inv_rev': h.serverRev,
+          'retry_count': 0,
+        });
+      } else {
+        final line = Invontaie.fromJson(lines.first);
+        if (line.isUploaded != SyncState.synced) {
+          // A newer local edit (pending) or a new conflict exists on this
+          // line: restoring now would overwrite it. Sync / resolve it first.
+          return ConflictResolution.stale;
+        }
+        await txn.update(
+          'invontaie',
+          {
+            'inv_exp': h.discardedExp,
+            'inv_qte': h.discardedQte,
+            'inv_uuid': (line.invUuid ?? '').isEmpty ? newUuid() : line.invUuid,
+            'inv_client_rev': line.invClientRev + 1,
+            'is_uploaded': SyncState.pending,
+            'sync_error': null,
+            'sync_error_code': null,
+            'retry_count': 0,
+          },
+          where: 'inv_no = ?',
+          whereArgs: [line.invNo],
+        );
+      }
+      await txn.update('conflict_history', {'restored_at': _now()}, where: 'id = ?', whereArgs: [historyId]);
+      return ConflictResolution.applied;
+    });
   }
 
   /// Puts every failed record back in the queue (employee pressed "Réessayer").
-  Future<void> retryFailed() async {
+  /// [usrNo]: only that employee's inventory / QR records (every
+  /// employee's when null). Products are shared.
+  Future<void> retryFailed({int? usrNo}) async {
     final db = await database;
     await db.transaction((txn) async {
       // Conflicts are excluded: resending unchanged would only conflict again.
       await txn.update(
         'invontaie',
         {'is_uploaded': SyncState.pending, 'retry_count': 0},
-        where: 'is_uploaded = ? AND (sync_error_code IS NULL OR sync_error_code != ?)',
-        whereArgs: [SyncState.failed, SyncErrorCode.conflict],
+        where: 'is_uploaded = ? AND (sync_error_code IS NULL OR sync_error_code != ?)${usrNo == null ? '' : ' AND inv_usr_no = ?'}',
+        whereArgs: [SyncState.failed, SyncErrorCode.conflict, if (usrNo != null) usrNo],
       );
       await txn.update(
         'gestqr',
         {'is_uploaded': SyncState.pending, 'retry_count': 0},
-        where: 'is_uploaded = ?',
-        whereArgs: [SyncState.failed],
+        where: 'is_uploaded = ?${usrNo == null ? '' : ' AND gqr_usr_no = ?'}',
+        whereArgs: [SyncState.failed, if (usrNo != null) usrNo],
       );
       await txn.update(
         'products',
@@ -761,6 +945,8 @@ class DBHelper {
                   'inv_server_qte': s.invQte,
                   'inv_server_exp': s.invExp,
                   'inv_server_rev': s.invRev,
+                  'inv_server_updated_at': s.invServerUpdatedAt?.toIso8601String(),
+                  'inv_server_corrected': s.invServerCorrected ? 1 : 0,
                 },
               },
               where: 'inv_no = ?',

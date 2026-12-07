@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:invontaire_local/data/model/conflict_history.dart';
 import 'package:invontaire_local/class/crud.dart';
 import 'package:invontaire_local/data/model/product_model.dart';
 import 'package:invontaire_local/data/model/user_model.dart';
@@ -255,7 +256,7 @@ void main() {
   });
 
   test('11. logout with pending records: warning, data kept, other employee isolated', () async {
-    final d = await Device.create(server);
+    final d = await Device.create(server, user: 7);
     await count(d, 'P1', 7);
     d.api.offline = true;
     final left = await d.sync.flushBeforeLeaving();
@@ -264,13 +265,25 @@ void main() {
     expect(msg, contains("1 saisie(s) d'inventaire en attente"));
     expect(msg, contains('désinstallée'));
 
+    expect(msg, contains('quand le même employé se reconnectera'));
+    d.logout();
+
     // Another employee logs in on the same phone.
+    d.login(8);
     final other = User(usrNo: 8, usrNom: 'autre', usrLemp: 1, usrPntg: 1);
     expect(await d.db.getInventoryFor(usrNo: 8, lempNo: 1, pntgNo: 1), isEmpty, reason: 'not exposed');
     await count(d, 'P2', 2, user: other);
     d.api.offline = false;
     await d.sync.requestSync();
-    expect(server.inventory.values.map((r) => r['inv_usr_no']), containsAll([7, 8]), reason: 'first employee\'s work sent too');
+    expect(server.inventory.values.map((r) => r['inv_usr_no']), [8], reason: 'employee 7\'s work is never sent with 8\'s token');
+    expect((await d.db.getSyncCounts()).pendingInventory, 1, reason: 'employee 7\'s line kept, pending');
+
+    // The first employee logs in again: their work is sent.
+    d.logout();
+    d.login(7);
+    await d.sync.requestSync();
+    expect(server.inventory.values.map((r) => r['inv_usr_no']), containsAll([7, 8]));
+    expect((await d.db.getSyncCounts()).unsynced, 0);
   });
 
   test('12. round changes during the session: old lines never reused or moved', () async {
@@ -304,7 +317,10 @@ void main() {
     expect(conflict.invServerQte, 30, reason: 'server value shown to the employee');
 
     // Employee chooses to send their value.
-    await a.db.resolveConflictKeepLocal(conflict);
+    expect(
+      await a.db.resolveConflictKeepLocal(conflict.invNo!, expectedClientRev: conflict.invClientRev, expectedServerRev: conflict.invServerRev, usrNo: 7),
+      ConflictResolution.applied,
+    );
     await a.sync.requestSync();
     expect(server.inventory['1|1|7|P1']!['inv_qte'], 8);
     expect((await counts(a)).unsynced, 0);
@@ -318,7 +334,11 @@ void main() {
     await count(a, 'P1', 8);
     await a.sync.requestSync();
 
-    await a.db.resolveConflictTakeServer((await a.db.getFailedInvontaies()).single);
+    final shown = (await a.db.getFailedInvontaies()).single;
+    expect(
+      await a.db.resolveConflictTakeServer(shown.invNo!, expectedClientRev: shown.invClientRev, expectedServerRev: shown.invServerRev, usrNo: 7),
+      ConflictResolution.applied,
+    );
     final line = (await a.db.getAllInvontaies()).single;
     expect(line.invQte, 30);
     expect(line.isUploaded, SyncState.synced);

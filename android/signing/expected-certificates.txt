@@ -1,0 +1,10 @@
+# SHA-256 fingerprints of the certificates that must sign release APKs.
+# Public information (not secret). Checked by scripts/signing/verify_apk_signature.sh.
+# Fill in once, after creating the release key (docs/RELEASE_SIGNING.md),
+# and never change release_sha256 afterwards.
+#
+# release_sha256: the permanent release key.
+# legacy_sha256 : the key of the APKs already installed (debug key of the
+#                 PC that built 1.0.0), only while rotation builds are made.
+release_sha256=unset
+legacy_sha256=

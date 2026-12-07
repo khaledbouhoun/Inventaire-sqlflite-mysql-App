@@ -19,14 +19,21 @@ enum SyncDecisionKind {
 
   /// 401/403 or missing API key: stop the pass, do not retry in a loop.
   unauthorized,
+
+  /// 401 token_required / invalid_token: the employee must log in again.
+  sessionExpired,
+
+  /// 429, or 503 with Retry-After: stop the pass, wait [SyncDecision.retryAfter].
+  rateLimited,
 }
 
 class SyncDecision {
   final SyncDecisionKind kind;
   final String? errorCode;
   final String? message;
+  final Duration? retryAfter;
 
-  const SyncDecision(this.kind, {this.errorCode, this.message});
+  const SyncDecision(this.kind, {this.errorCode, this.message, this.retryAfter});
 
   @override
   String toString() => 'SyncDecision($kind, $errorCode, $message)';
@@ -36,6 +43,9 @@ class SyncDecision {
 /// product / user / emplacement was deleted on the server.
 const _referenceFields = {'inv_prd_no', 'gqr_prd_no', 'inv_usr_no', 'gqr_usr_no', 'inv_lemp_no', 'gqr_lemp_no', 'inv_pntg_no'};
 
+/// Wait applied after a 429 that carries no Retry-After.
+const Duration defaultRateLimitWait = Duration(seconds: 60);
+
 /// Maps an HTTP outcome to what the sync queue must do with the record.
 SyncDecision classifyUpload(ApiResponse r) {
   if (r.isApiKeyRejected) return const SyncDecision(SyncDecisionKind.unauthorized);
@@ -43,13 +53,28 @@ SyncDecision classifyUpload(ApiResponse r) {
 
   final status = r.statusCode;
   if (status == 200 || status == 201) return const SyncDecision(SyncDecisionKind.synced);
+  if (r.isSessionRejected) {
+    return SyncDecision(SyncDecisionKind.sessionExpired, errorCode: SyncErrorCode.server, message: r.serverMessage);
+  }
+  if (status == 403 && (r.code == 'forbidden_employee' || r.code == 'admin_required')) {
+    // This record cannot be sent with the current employee's account.
+    return SyncDecision(SyncDecisionKind.failed, errorCode: SyncErrorCode.forbidden, message: r.serverMessage);
+  }
   if (status == 401 || status == 403) return const SyncDecision(SyncDecisionKind.unauthorized);
+  if (status == 429 || (status == 503 && r.retryAfter != null)) {
+    return SyncDecision(
+      SyncDecisionKind.rateLimited,
+      errorCode: SyncErrorCode.server,
+      message: 'HTTP $status',
+      retryAfter: r.retryAfter ?? defaultRateLimitWait,
+    );
+  }
   if (status == 409) return SyncDecision(SyncDecisionKind.conflict, errorCode: SyncErrorCode.conflict, message: r.serverMessage);
   if (status == 404) {
     return SyncDecision(SyncDecisionKind.failed, errorCode: SyncErrorCode.notFound, message: r.serverMessage);
   }
   if (status == 422) return _validation(r);
-  if (status == 408 || status == 425 || status == 429 || status >= 500) {
+  if (status == 408 || status == 425 || status >= 500) {
     return SyncDecision(SyncDecisionKind.retry, errorCode: SyncErrorCode.server, message: 'HTTP $status');
   }
   if (status >= 400) {

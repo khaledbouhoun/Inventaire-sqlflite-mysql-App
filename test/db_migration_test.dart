@@ -90,4 +90,40 @@ void main() {
     expect(server.gestqr.single['gqr_prd_no'], 'P1');
     expect((await device.db.getAllProducts()).firstWhere((x) => x.prdNo == 'P1').uploaded, SyncState.synced);
   });
+
+  test('v3 → v4 migration keeps pending and conflict rows and adds the conflict history', () async {
+    sqfliteFfiInit();
+    final path = p.join((await Directory.systemTemp.createTemp('v3_')).path, 'db.sqlite');
+    await createV2(path);
+    // Bring it to the exact v3 layout (what the 1.0.0+1 sync build created).
+    final v3 = await databaseFactoryFfi.openDatabase(path, options: OpenDatabaseOptions(version: 3, onUpgrade: (db, o, n) async {
+      for (final t in ['products', 'gestqr', 'invontaie']) {
+        for (final c in ['sync_error TEXT', 'sync_error_code TEXT', 'last_sync_attempt TEXT', 'retry_count INTEGER DEFAULT 0']) {
+          await db.execute('ALTER TABLE $t ADD COLUMN $c');
+        }
+      }
+      for (final c in ['inv_uuid TEXT', 'inv_client_rev INTEGER DEFAULT 1', 'inv_rev INTEGER', 'inv_server_no INTEGER', 'inv_server_qte REAL', 'inv_server_exp TEXT', 'inv_server_rev INTEGER']) {
+        await db.execute('ALTER TABLE invontaie ADD COLUMN $c');
+      }
+    }));
+    await v3.execute("UPDATE invontaie SET inv_uuid = 'u-' || inv_no, inv_rev = 1");
+    await v3.execute(
+      "UPDATE invontaie SET is_uploaded = 2, sync_error_code = 'conflict', inv_server_qte = 4, inv_server_exp = '2*2', inv_server_rev = 2 WHERE inv_prd_no = 'P1'",
+    );
+    final before = await v3.query('invontaie', orderBy: 'inv_no');
+    await v3.close();
+
+    final device = await Device.create(FakeServer(), path: path);
+    final after = await (await device.db.database).query('invontaie', orderBy: 'inv_no');
+    expect(after.length, before.length);
+    for (var i = 0; i < before.length; i++) {
+      for (final k in before[i].keys) {
+        expect(after[i][k], before[i][k], reason: 'column $k kept');
+      }
+    }
+    final conflict = (await device.db.getFailedInvontaies(usrNo: 7)).single;
+    expect((conflict.invQte, conflict.invServerQte, conflict.invServerCorrected), (3.0, 4.0, false));
+    expect(await device.db.getConflictHistory(usrNo: 7), isEmpty);
+    expect((await device.db.getPendingInvontaies(usrNo: 7)).single.invExp, '5+5');
+  });
 }
