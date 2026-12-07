@@ -56,3 +56,7 @@ env.*.json
 *.pk8
 key.properties
 signing-lineage*.bin
+
+# Database dumps never belong in this repository
+*.sql
+*.sql.gz

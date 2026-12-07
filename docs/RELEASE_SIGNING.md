@@ -1,5 +1,10 @@
 # Release signing (Android)
 
+> **Current decision (2026-12-07): no release key is created or used.** The
+> employee app is distributed as the standard Flutter **debug** APK, see
+> `docs/EMPLOYEE_APP_UPGRADE_GUIDE.md`. This document only applies if a
+> permanent release key is decided later.
+
 Android installs an update **only if it is signed with the same key** as the
 installed app (or with a key that the installed key has delegated to via
 key rotation, Android 9+). If the key changes, the update is refused and
