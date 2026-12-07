@@ -8,6 +8,11 @@ abstract class SyncApi {
   Future<ApiResponse> uploadProductQr(String prdNo, String qr);
   Future<ApiResponse> uploadGestQr(GestQr qr);
 
+  /// POST /gestqr/generate — one QR generation (the product's QR value and
+  /// the QR record) in a single request and a single server transaction.
+  /// 404/405 on servers that do not have it yet.
+  Future<ApiResponse> generateQr(GestQr qr, String prdQr);
+
   /// GET /gestqr?lemp_no=&usr_no=&prd_no= — 404 when nothing matches.
   Future<ApiResponse> findGestQr(int lempNo, int usrNo, String prdNo);
   Future<ApiResponse> uploadInventory(Invontaie line);
@@ -40,6 +45,15 @@ class HttpSyncApi implements SyncApi {
     'gqr_prd_no': qr.gqrPrdNo,
     'gqr_no': qr.gqrNo,
     'gqr_date': (qr.gqrDate ?? DateTime.now()).toIso8601String(),
+  });
+
+  @override
+  Future<ApiResponse> generateQr(GestQr qr, String prdQr) => crud.post(AppLink.gestqrGenerate, {
+    'gqr_lemp_no': qr.gqrLempNo,
+    'gqr_usr_no': qr.gqrUsrNo,
+    'gqr_prd_no': qr.gqrPrdNo,
+    'gqr_date': (qr.gqrDate ?? DateTime.now()).toIso8601String(),
+    'prd_qr': prdQr,
   });
 
   @override

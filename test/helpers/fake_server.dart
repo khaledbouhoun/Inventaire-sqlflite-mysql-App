@@ -26,6 +26,9 @@ class FakeServer {
   /// Old server (before the sync deployment): 409 without the record.
   bool legacyGestQr409 = false;
 
+  /// False: server deployed before POST /gestqr/generate (404).
+  bool generateSupported = true;
+
   /// Requests without a personal token are refused (401 token_required), as
   /// on the production server once ALLOW_LEGACY_CLIENTS is off.
   bool requireToken = false;
@@ -80,6 +83,34 @@ class FakeServer {
     };
     gestqr.add(row);
     return ApiResponse(statusCode: 201, body: {'status': 'success', 'data': row});
+  }
+
+  /// POST /gestqr/generate (GestQrController::generate): the product's QR
+  /// value and the QR record in one transaction. A duplicate still stores
+  /// the value and answers 409 with the existing record.
+  ApiResponse generateQr(Map<String, dynamic> b, {int? actor}) {
+    if (!generateSupported) return const ApiResponse(statusCode: 404, body: {'message': 'Not Found'});
+    if (!apiKeyValid) return _unauth();
+    if (actor != null && b['gqr_usr_no'] != actor) return forbiddenEmployee;
+    final product = products[b['gqr_prd_no']];
+    if (product == null || (b['prd_qr'] ?? '').toString().isEmpty) {
+      final field = product == null ? 'gqr_prd_no' : 'prd_qr';
+      return ApiResponse(statusCode: 422, body: {
+        'message': 'The $field field is invalid.',
+        'errors': {field: ['The $field field is invalid.']},
+      });
+    }
+    final before = gestqr.length;
+    final res = postGestQr(b, actor: actor);
+    if (res.statusCode == 201 || res.statusCode == 409) {
+      product['prd_qr'] = b['prd_qr'];
+      final body = Map<String, dynamic>.of(res.body as Map<String, dynamic>)
+        ..['product'] = {'prd_no': product['prd_no'], 'prd_qr': product['prd_qr']};
+      if (res.statusCode == 201) body['code'] = 'created';
+      return ApiResponse(statusCode: res.statusCode, body: body);
+    }
+    assert(gestqr.length == before);
+    return res;
   }
 
   /// [actor]: employee of the token (null: legacy client, shared key only).
@@ -301,6 +332,18 @@ class FakeApi implements SyncApi {
       'gqr_usr_no': qr.gqrUsrNo,
       'gqr_prd_no': qr.gqrPrdNo,
       'gqr_date': qr.gqrDate?.toIso8601String(),
+    }, actor: actingAs),
+  );
+
+  @override
+  Future<ApiResponse> generateQr(GestQr qr, String prdQr) => _call(
+    'generateQr',
+    () => server.generateQr({
+      'gqr_lemp_no': qr.gqrLempNo,
+      'gqr_usr_no': qr.gqrUsrNo,
+      'gqr_prd_no': qr.gqrPrdNo,
+      'gqr_date': qr.gqrDate?.toIso8601String(),
+      'prd_qr': prdQr,
     }, actor: actingAs),
   );
 

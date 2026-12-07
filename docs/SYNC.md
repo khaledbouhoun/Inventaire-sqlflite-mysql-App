@@ -65,6 +65,33 @@ Each table also has `sync_error_code`, `sync_error`, `last_sync_attempt` and
   their token. With nobody logged in, nothing is sent. Product QR values are
   shared and sent by whoever is logged in.
 
+## QR generation: one request (`POST /gestqr/generate`)
+
+Generating a QR saves two rows locally in one transaction: the product's QR
+value (`products.uploaded = 0`) and the employee's QR record
+(`gestqr.is_uploaded = 0`). The sync pass sends such a pair as **one
+request**, `POST /gestqr/generate`, which the server applies in one
+transaction. It counts as one item in the pending counter and as one
+upload in the sync report.
+
+- 201, or 409 for the same (emplacement, user, product): both rows are
+  marked synchronized together.
+- Refused (403, 422, unverifiable 409): both rows go to state 2 together.
+- Transient (5xx, timeout, network): both stay pending; the same pass never
+  resends them with the former requests.
+- A product value whose record belongs to another employee waits for that
+  employee's next login, so the pair still goes in one request.
+
+Leftovers use the former requests: a value whose record is already
+synchronized goes alone to `POST /products/{prd_no}`, and a record whose
+value is already synchronized goes alone to `POST /gestqr`. Rows queued by
+the previous app version are the same pending rows, so they upload after the
+update without any conversion: complete pairs as one request, half-sent ones
+as the missing half.
+
+Server without the endpoint (404/405): the app switches to the two former
+requests until it restarts.
+
 ## Quantities (`lib/sync/quantity_expression.dart`)
 
 The quantity is always computed from the expression. The phone and the server

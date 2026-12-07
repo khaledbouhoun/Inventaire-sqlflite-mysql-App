@@ -1174,9 +1174,12 @@ class DBHelper {
     final db = await database;
     int count(List<Map<String, Object?>> r) => (r.first['c'] as int?) ?? 0;
     final qr = await db.rawQuery('SELECT COUNT(*) c FROM gestqr WHERE is_uploaded = ?', [SyncState.pending]);
+    // A product QR value waiting with its pending QR record is one QR
+    // generation (sent as one request): it is counted once, under pendingQr.
     final prd = await db.rawQuery(
-      "SELECT COUNT(*) c FROM products WHERE uploaded = ? AND prd_qr IS NOT NULL AND prd_qr != ''",
-      [SyncState.pending],
+      "SELECT COUNT(*) c FROM products p WHERE p.uploaded = ? AND p.prd_qr IS NOT NULL AND p.prd_qr != '' "
+      'AND NOT EXISTS (SELECT 1 FROM gestqr g WHERE g.gqr_prd_no = p.prd_no AND g.is_uploaded = ?)',
+      [SyncState.pending, SyncState.pending],
     );
     final inv = await db.rawQuery('SELECT COUNT(*) c FROM invontaie WHERE is_uploaded = ?', [SyncState.pending]);
     final failed = await db.rawQuery(

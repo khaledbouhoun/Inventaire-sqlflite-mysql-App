@@ -57,7 +57,9 @@ void main() {
     final counts = await db.getSyncCounts();
     expect(counts.pendingInventory, 1);
     expect(counts.pendingQr, 1);
-    expect(counts.pendingProducts, 1, reason: "text '0' still means pending");
+    // The product value waits with its QR record: one QR generation.
+    expect(counts.pendingProducts, 0);
+    expect((await db.getPendingProducts()).single.prdNo, 'P1', reason: "text '0' still means pending");
 
     final lines = await db.getAllInvontaies();
     expect(lines.length, 2);

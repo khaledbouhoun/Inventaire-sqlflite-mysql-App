@@ -84,6 +84,15 @@ class LiveApi implements SyncApi {
   });
 
   @override
+  Future<ApiResponse> generateQr(GestQr qr, String prdQr) => _post('generateQr', '$base/gestqr/generate', {
+    'gqr_lemp_no': qr.gqrLempNo,
+    'gqr_usr_no': qr.gqrUsrNo,
+    'gqr_prd_no': qr.gqrPrdNo,
+    'gqr_date': (qr.gqrDate ?? DateTime.now()).toIso8601String(),
+    'prd_qr': prdQr,
+  });
+
+  @override
   Future<ApiResponse> findGestQr(int lempNo, int usrNo, String prdNo) => _get(
     'findGestQr',
     Uri.parse('$base/gestqr').replace(queryParameters: {'lemp_no': '$lempNo', 'usr_no': '$usrNo', 'prd_no': prdNo}).toString(),
@@ -316,7 +325,15 @@ void main() {
     await pa.sync.refreshCatalog(lempNo: 1, usrNo: 7);
     expect((await pa.db.getGestQrFor(1, 7)).where((g) => g.gqrPrdNo == 'P4'), hasLength(1), reason: 'pending QR kept offline');
     pa.api.offline = false;
-    await pa.sync.requestSync();
+    pa.api.calls.clear();
+    final qrReport = await pa.sync.requestSync();
+    // One request for the whole generation (product value + QR record).
+    expect(pa.api.calls.where((c) => c == 'generateQr'), hasLength(1));
+    expect(pa.api.calls, isNot(contains('uploadProductQr')));
+    expect(pa.api.calls, isNot(contains('uploadGestQr')));
+    expect(qrReport.uploaded, 1);
+    final (pc, pbody) = await Client(pa.api.token).call('GET', '/products/P4');
+    expect((pc, pbody['prd_qr']), (200, 'QR-P4-$run'));
     await pa.sync.refreshCatalog(lempNo: 1, usrNo: 7);
     final qrs = await pa.db.getGestQrFor(1, 7);
     expect(qrs.where((g) => g.gqrPrdNo == 'P4').single.isUploaded, SyncState.synced);

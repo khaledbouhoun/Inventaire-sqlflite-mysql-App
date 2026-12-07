@@ -101,6 +101,22 @@ class SyncService extends GetxService {
   /// inventory screen refresh remains the only download until next start.
   bool _feedUnsupported = false;
 
+  /// The server answered 404/405 to POST /gestqr/generate (a backend
+  /// deployed before this endpoint): QR generations go out as the two
+  /// former requests until the app restarts.
+  bool _generateUnsupported = false;
+  bool get generateSupported => !_generateUnsupported;
+
+  /// Records retried later in this pass by the one-request QR upload: the
+  /// two-request steps must not send them again in the same pass.
+  final Set<String> _deferredProducts = {};
+  final Set<String> _deferredQr = {};
+
+  /// Product values waiting with another employee's pending QR record.
+  final Set<String> _waitingProducts = {};
+
+  static String _qrKey(GestQr g) => '${g.gqrLempNo}|${g.gqrUsrNo}|${g.gqrNo}';
+
   /// Page size and pages per pass of the change feed.
   final int feedPageSize;
   static const int feedMaxPagesPerPass = 40;
@@ -303,7 +319,15 @@ class SyncService extends GetxService {
       return report;
     }
 
-    for (final step in [_uploadProducts, _uploadGestQr, _uploadInventory]) {
+    _deferredProducts.clear();
+    _deferredQr.clear();
+    _waitingProducts.clear();
+    // A QR generation (pending QR record + pending product QR value) goes
+    // out as ONE request; whatever is left (a product value alone, a QR
+    // record alone, or every generation on an older server) uses the former
+    // requests. Rows queued by an older app version are handled the same
+    // way: they are the same pending rows, nothing needs converting.
+    for (final step in [_uploadQrGenerations, _uploadProducts, _uploadGestQr, _uploadInventory]) {
       await step(report);
       if (report.aborted != null) break;
     }
@@ -362,11 +386,74 @@ class SyncService extends GetxService {
     }
   }
 
+  /// One request per QR generation: POST /gestqr/generate writes the
+  /// product's QR value and the QR record in one server transaction, so the
+  /// two can no longer end up half sent. Counted as one upload.
+  Future<void> _uploadQrGenerations(SyncReport report) async {
+    if (_generateUnsupported) return;
+    final products = <String, Product>{
+      for (final p in await db.getPendingProducts())
+        if ((p.prdNo ?? '').isNotEmpty && (p.prdQr ?? '').isNotEmpty) p.prdNo!: p,
+    };
+    if (products.isEmpty) return;
+    // A value waiting with another employee's QR record goes with that
+    // record when they log in, not alone now.
+    for (final g in await db.getPendingGestQr()) {
+      if (products.containsKey(g.gqrPrdNo)) _waitingProducts.add(g.gqrPrdNo!);
+    }
+    for (final g in await db.getPendingGestQr(usrNo: _scopeUser)) {
+      final p = products.remove(g.gqrPrdNo);
+      if (p == null) continue; // value already sent: the QR record goes alone
+      final qr = p.prdQr!;
+      final res = await api.generateQr(g, qr);
+      if (res.answered && (res.statusCode == 404 || res.statusCode == 405)) {
+        // Older server: this and every later generation use the two requests.
+        debugPrint('POST /gestqr/generate not available (HTTP ${res.statusCode}): using the two-request upload');
+        _generateUnsupported = true;
+        _waitingProducts.clear();
+        return;
+      }
+      var d = classifyUpload(res);
+      int? serverNo = _serverGestQrNo(res, g);
+      if (d.kind == SyncDecisionKind.conflict) {
+        // 409 duplicate: the record already existed and the server stored
+        // the QR value anyway. Synchronized if it is the same record.
+        final verified = await _verifyGestQrOnServer(g, res);
+        if (verified.$1 != null) {
+          d = verified.$1!;
+          serverNo = verified.$2;
+        }
+      }
+
+      switch (d.kind) {
+        case SyncDecisionKind.synced:
+          await db.markGestQrSynced(g, serverNo: serverNo);
+          await db.markProductAsUploaded(p.prdNo!, sentQr: qr);
+          report.uploaded++;
+        case SyncDecisionKind.conflict:
+        case SyncDecisionKind.failed:
+          final code = d.errorCode ?? SyncErrorCode.rejected;
+          await db.markGestQrFailed(g, code, d.message);
+          await db.markProductFailed(p, code, d.message);
+          report.failed++;
+        default:
+          final code = d.errorCode ?? SyncErrorCode.server;
+          await db.markGestQrRetry(g, code, d.message);
+          await db.markProductRetry(p, code, d.message);
+          _deferredQr.add(_qrKey(g));
+          _deferredProducts.add(p.prdNo!);
+          if (_abortOrRetry(d, report)) return;
+      }
+      await refreshCounts();
+    }
+  }
+
   Future<void> _uploadProducts(SyncReport report) async {
     for (final p in await db.getPendingProducts()) {
       final no = p.prdNo;
       final qr = p.prdQr;
       if (no == null || no.isEmpty || qr == null || qr.isEmpty) continue;
+      if (_deferredProducts.contains(no) || _waitingProducts.contains(no)) continue;
       final res = await api.uploadProductQr(no, qr);
       final d = classifyUpload(res);
       switch (d.kind) {
@@ -387,6 +474,7 @@ class SyncService extends GetxService {
 
   Future<void> _uploadGestQr(SyncReport report) async {
     for (final g in await db.getPendingGestQr(usrNo: _scopeUser)) {
+      if (_deferredQr.contains(_qrKey(g))) continue;
       final res = await api.uploadGestQr(g);
       var d = classifyUpload(res);
       int? serverNo = _serverGestQrNo(res, g);

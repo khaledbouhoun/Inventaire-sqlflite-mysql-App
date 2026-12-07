@@ -47,8 +47,7 @@ void main() {
     // Back online, but the upload is refused once (5xx) so the rows are still
     // pending when the refresh downloads the (empty → HTTP 404) QR list.
     d.api.offline = false;
-    d.api.injected['uploadProductQr'] = [serverError];
-    d.api.injected['uploadGestQr'] = [serverError, serverError];
+    d.api.injected['generateQr'] = [serverError, serverError];
     final result = await d.sync.refreshCatalog(lempNo: 1, usrNo: 7);
 
     expect(result.gestQrOk, isTrue, reason: '404 "Record not found" is a valid empty list');
@@ -72,8 +71,7 @@ void main() {
     d.api.offline = true;
     await generateQr(d, 'P1'); // local provisional gqr_no 1 (collides)
     d.api.offline = false;
-    d.api.injected['uploadGestQr'] = [serverError];
-    d.api.injected['uploadProductQr'] = [serverError];
+    d.api.injected['generateQr'] = [serverError];
 
     await d.sync.refreshCatalog(lempNo: 1, usrNo: 7);
     final qr = {for (final q in await d.db.getGestQrFor(1, 7)) q.gqrPrdNo: q};
@@ -156,7 +154,7 @@ void main() {
     final d = await Device.create(server);
     await d.sync.refreshCatalog(lempNo: 1, usrNo: 7);
     await generateQr(d, 'P1');
-    d.api.injected['uploadGestQr'] = [const ApiResponse(statusCode: 409, body: {'message': 'duplicate'})];
+    d.api.injected['generateQr'] = [const ApiResponse(statusCode: 409, body: {'message': 'duplicate'})];
 
     await d.sync.requestSync();
     final qr = (await d.db.getGestQrFor(1, 7)).single;
@@ -249,7 +247,7 @@ void main() {
     await d.close();
 
     final reopened = await Device.create(server, path: d.path);
-    expect((await counts(reopened)).pending, 3); // inventory + QR + product QR value
+    expect((await counts(reopened)).pending, 2); // inventory + one QR generation (record + value)
     await reopened.sync.requestSync(reason: 'startup');
     expect((await counts(reopened)).unsynced, 0);
     expect(server.inventory.values.single['inv_qte'], 7);
@@ -428,15 +426,14 @@ void main() {
     await d.sync.refreshCatalog(lempNo: 1, usrNo: 7);
     await generateQr(d, 'P1');
     server.products.remove('P1'); // removed from the server meanwhile
-    d.api.injected['uploadProductQr'] = [serverError];
-    d.api.injected['uploadGestQr'] = [serverError];
+    d.api.injected['generateQr'] = [serverError];
     await d.sync.refreshCatalog(lempNo: 1, usrNo: 7);
 
     final products = {for (final p in await d.db.getAllProducts()) p.prdNo: p};
     expect(products['P1']!.prdQr, 'P1 / Produit P1');
     expect(products['P1']!.uploaded, SyncState.pending);
 
-    // Server answers 404 for the product: flagged, still kept.
+    // Server refuses the unknown product (422): flagged, still kept.
     await d.sync.requestSync();
     final failed = await d.db.getFailedProducts();
     expect(failed.single.prdNo, 'P1');

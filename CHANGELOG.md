@@ -21,6 +21,11 @@ the backend's `docs/AUTH.md` and `docs/RELEASE_SIGNING.md` first.
   uses `/user/me`.
 
 ### Fixed
+- **A QR generation is sent as one request** (`POST /gestqr/generate`)
+  instead of two, so the product value and the QR record can no longer be
+  half sent, and the counters show one item and one upload per QR.
+  Pending rows from the previous version upload unchanged; servers without
+  the endpoint get the two former requests.
 - **429 stops the sync pass immediately**, and so does a 503 with
   `Retry-After`. No request is sent before `Retry-After`, not even a manual
   retry.
