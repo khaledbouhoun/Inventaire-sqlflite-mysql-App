@@ -126,4 +126,47 @@ void main() {
     expect(await device.db.getConflictHistory(usrNo: 7), isEmpty);
     expect((await device.db.getPendingInvontaies(usrNo: 7)).single.invExp, '5+5');
   });
+
+  test('v4 → v5 migration keeps every row, pending and conflict state; first pull then reports deletions', () async {
+    sqfliteFfiInit();
+    final path = p.join((await Directory.systemTemp.createTemp('v4_')).path, 'db.sqlite');
+    // A v4 database as left by APK 1.1.0+2: build it with the real schema
+    // and remove what v5 adds.
+    final d4 = await Device.create(FakeServer(), path: path);
+    final raw = await d4.db.database;
+    await raw.execute('DROP TABLE sync_cursor');
+    await raw.execute('ALTER TABLE invontaie DROP COLUMN inv_server_deleted');
+    await raw.setVersion(4);
+    await raw.insert('invontaie', {'inv_lemp_no': 1, 'inv_pntg_no': 1, 'inv_usr_no': 7, 'inv_prd_no': 'P1', 'inv_exp': '120', 'inv_qte': 120.0, 'is_uploaded': SyncState.synced, 'inv_uuid': 'a', 'inv_client_rev': 2, 'inv_rev': 2, 'inv_server_no': 1});
+    await raw.insert('invontaie', {'inv_lemp_no': 1, 'inv_pntg_no': 1, 'inv_usr_no': 7, 'inv_prd_no': 'P2', 'inv_exp': '7', 'inv_qte': 7.0, 'is_uploaded': SyncState.pending, 'inv_uuid': 'b', 'inv_client_rev': 3, 'inv_rev': 1, 'inv_server_no': 2});
+    await raw.insert('invontaie', {'inv_lemp_no': 1, 'inv_pntg_no': 1, 'inv_usr_no': 7, 'inv_prd_no': 'P3', 'inv_exp': '3', 'inv_qte': 3.0, 'is_uploaded': SyncState.failed, 'sync_error_code': 'conflict', 'inv_server_qte': 4.0, 'inv_server_rev': 2, 'inv_uuid': 'c', 'inv_client_rev': 2, 'inv_rev': 1});
+    final before = await raw.query('invontaie', orderBy: 'inv_no');
+    await raw.close();
+
+    // Server: P1 deleted since (tombstone), P2 and P3 still there.
+    final server = FakeServer()..addProduct('P1', 'p1')..addProduct('P2', 'p2')..addProduct('P3', 'p3');
+    for (final prd in ['P1', 'P2', 'P3']) {
+      server.postInventory({'inv_lemp_no': 1, 'inv_pntg_no': 1, 'inv_usr_no': 7, 'inv_prd_no': prd, 'inv_exp': '1', 'inv_qte': 1, 'inv_uuid': 'srv', 'inv_client_rev': 1});
+    }
+    server.adminDelete('1|1|7|P1');
+
+    final device = await Device.create(server, path: path, user: 7);
+    final db = await device.db.database;
+    expect(await db.getVersion(), DBHelper.schemaVersion);
+    final after = await db.query('invontaie', orderBy: 'inv_no');
+    expect(after.length, before.length);
+    for (var i = 0; i < before.length; i++) {
+      for (final k in before[i].keys) {
+        expect(after[i][k], before[i][k], reason: 'column $k kept');
+      }
+      expect(after[i]['inv_server_deleted'], 0);
+    }
+    expect(await device.db.getInventoryCursor(7), 0, reason: 'first pull starts from the beginning');
+
+    await device.sync.requestSync();
+    final byPrd = {for (final l in await device.db.getAllInvontaies()) l.invPrdNo: l};
+    expect(byPrd.containsKey('P1'), isFalse, reason: 'synchronized copy of a deleted line removed');
+    expect(byPrd['P2']!.invQte, 7, reason: 'pending value never overwritten');
+    expect(byPrd['P3']!.invQte, 3, reason: 'conflict value never overwritten');
+  });
 }

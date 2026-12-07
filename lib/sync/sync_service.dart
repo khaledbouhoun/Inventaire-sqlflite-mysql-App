@@ -43,6 +43,7 @@ class SyncService extends GetxService {
     this.enableTimers = true,
     int? Function()? currentUserNo,
     DateTime Function()? clock,
+    this.feedPageSize = 500,
   }) : _preflight = preflight ?? (() async => await canReachServer() ? null : SyncAbort.offline),
        _currentUserNo = currentUserNo,
        _clock = clock ?? DateTime.now;
@@ -91,12 +92,26 @@ class SyncService extends GetxService {
   /// While pending work exists, a pass is attempted at least this often.
   static const Duration periodicInterval = Duration(minutes: 2);
 
+  /// Server changes (deletions included) are fetched at least this often
+  /// while an employee is logged in, even with nothing to send.
+  static const Duration pullInterval = Duration(minutes: 10);
+  DateTime? _lastPull;
+
+  /// The server answered 404 to the change feed (not deployed yet): the
+  /// inventory screen refresh remains the only download until next start.
+  bool _feedUnsupported = false;
+
+  /// Page size and pages per pass of the change feed.
+  final int feedPageSize;
+  static const int feedMaxPagesPerPass = 40;
+
   @override
   void onInit() {
     super.onInit();
     if (enableTimers) {
       _periodic = Timer.periodic(periodicInterval, (_) {
-        if (counts.value.pending > 0) requestSync(reason: 'periodic');
+        final pullDue = _lastPull == null || _clock().difference(_lastPull!) >= pullInterval;
+        if (counts.value.pending > 0 || (_scopeUser != null && pullDue)) requestSync(reason: 'periodic');
       });
     }
   }
@@ -266,8 +281,12 @@ class SyncService extends GetxService {
   Future<SyncReport> _runOnce() async {
     final report = SyncReport();
     await refreshCounts();
-    if (counts.value.pending == 0) return report;
-    if (_currentUserNo != null && _currentUserNo() == null) {
+    final user = _scopeUser;
+    // Server changes are pulled for the logged-in employee even when there
+    // is nothing to send: that is how remote deletions reach the phone.
+    final pull = _currentUserNo != null && user != null && !_feedUnsupported;
+    if (counts.value.pending == 0 && !pull) return report;
+    if (_currentUserNo != null && user == null) {
       report.aborted = SyncAbort.sessionRequired;
       return report;
     }
@@ -288,6 +307,11 @@ class SyncService extends GetxService {
       await step(report);
       if (report.aborted != null) break;
     }
+    // Uploads first (the server then judges them against its current state),
+    // then the server's changes.
+    if (pull && report.aborted == null) {
+      await _pullInventoryChanges(report, user);
+    }
 
     if (report.aborted == SyncAbort.unauthorized) {
       authBlocked.value = true;
@@ -301,6 +325,8 @@ class SyncService extends GetxService {
       lastError.value = 'Connexion perdue pendant l\'envoi : nouvel essai automatique.';
     } else if (report.retryLater > 0) {
       lastError.value = 'Serveur momentanément indisponible : nouvel essai automatique.';
+    } else if (report.deletedOnServer > 0) {
+      lastError.value = '${report.deletedOnServer} saisie(s) concernent des lignes supprimées sur le serveur : à vérifier.';
     } else if (report.failed > 0) {
       lastError.value = '${report.failed} élément(s) refusé(s) par le serveur : à vérifier.';
     }
@@ -444,7 +470,9 @@ class SyncService extends GetxService {
       var d = classifyUpload(res);
       final server = _serverLine(res);
 
-      if (d.kind == SyncDecisionKind.conflict && server != null && _sameValue(line, server)) {
+      // A deleted server line is never "the same value", even if the
+      // tombstone kept the number this phone is sending.
+      if (d.kind == SyncDecisionKind.conflict && server != null && !server.invServerDeleted && _sameValue(line, server)) {
         // The server already holds exactly this value: nothing to resolve.
         d = const SyncDecision(SyncDecisionKind.synced);
       }
@@ -464,10 +492,13 @@ class SyncService extends GetxService {
             SyncErrorCode.conflict,
             server == null
                 ? 'Conflit signalé par le serveur.'
+                : server.invServerDeleted
+                ? 'Ligne supprimée sur le serveur (votre valeur : ${line.invExp ?? line.invQte}).'
                 : 'Valeur serveur : ${server.invExp ?? server.invQte} (révision ${server.invRev}).',
             server: server,
           );
           report.failed++;
+          if (server?.invServerDeleted ?? false) report.deletedOnServer++;
         case SyncDecisionKind.failed:
           await db.markInvontaieFailed(line, d.errorCode ?? SyncErrorCode.rejected, d.message);
           report.failed++;
@@ -491,6 +522,47 @@ class SyncService extends GetxService {
 
   bool _sameValue(Invontaie local, Invontaie server) =>
       (local.invQte ?? 0) == (server.invQte ?? 0) && (local.invExp ?? '') == (server.invExp ?? '');
+
+  /// Applies the server change feed for [usrNo], page by page. Each page and
+  /// its cursor are stored in one SQLite transaction (DBHelper
+  /// .applyInventoryChanges), so the cursor never gets ahead of the data: an
+  /// interruption only means the same page is fetched again.
+  Future<void> _pullInventoryChanges(SyncReport report, int usrNo) async {
+    for (var page = 0; page < feedMaxPagesPerPass; page++) {
+      final since = await db.getInventoryCursor(usrNo);
+      final res = await api.fetchInventoryChanges(since: since, limit: feedPageSize);
+      if (res.answered && res.statusCode == 404) {
+        _feedUnsupported = true; // older server: nothing to pull
+        return;
+      }
+      if (!res.isSuccess) {
+        final d = classifyUpload(res);
+        if (_abortOrRetry(d, report)) return;
+        if (d.kind != SyncDecisionKind.retry) report.retryLater++;
+        return;
+      }
+      final body = res.body;
+      final List<Invontaie> changes;
+      final int next;
+      final bool more;
+      try {
+        if (body is! Map || body['data'] is! List) throw const FormatException('no data');
+        changes = (body['data'] as List).map((e) => Invontaie.fromServer(Map<String, dynamic>.from(e as Map))).toList();
+        next = (body['next_since'] as num).toInt();
+        more = body['has_more'] == true;
+        if (next < since) throw const FormatException('cursor went backwards');
+      } catch (e) {
+        debugPrint('Change feed payload rejected: $e');
+        report.retryLater++;
+        return; // cursor untouched
+      }
+      final applied = await db.applyInventoryChanges(usrNo: usrNo, changes: changes, nextSince: next);
+      report.downloaded += applied.updated + applied.removed;
+      report.deletedOnServer += applied.deletedConflicts;
+      if (!more || changes.isEmpty) break;
+    }
+    _lastPull = _clock();
+  }
 
   // ================= Downloads (refresh) =================
 

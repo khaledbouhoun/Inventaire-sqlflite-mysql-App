@@ -16,7 +16,11 @@ offline, and nothing they record is removed until the server has confirmed it.
    share one lock, so they never interleave.
 5. Logging out does not delete local data. Every query shown to an employee is
    scoped to that employee (user + emplacement + round). The upload queue sends
-   pending work from **every** employee who used the phone.
+   only the logged-in employee's pending work, with their token; another
+   employee's work stays on the phone until they log in.
+6. A deletion made on the server reaches the phone through the change feed.
+   It removes only synchronized lines; a pending value becomes a conflict
+   that the employee resolves (see "Remote deletions").
 
 ## Sync states
 
@@ -134,6 +138,64 @@ SQLite schema v4 (additive) adds:
 
 * `inv_server_updated_at` and `inv_server_corrected`;
 * the `conflict_history` table.
+
+## Remote deletions (schema v5)
+
+The server keeps a deleted line as a **tombstone** and announces every change
+in the feed `GET /invontaies/changes?since=<cursor>` (see the backend's
+`docs/SYNC_PROTOCOL.md`). Schema v5 (additive) adds:
+
+* `invontaie.inv_server_deleted` (0/1);
+* the `sync_cursor` table: one cursor per employee
+  (`inv_changes:<usrNo>`), the last `inv_seq` applied.
+
+### Pull step
+
+After the uploads, every pass with a logged-in employee reads the feed
+(at least every 10 minutes, even when nothing is pending). Pages of 500,
+at most 40 pages per pass; the rest is read in the next pass.
+
+`DBHelper.applyInventoryChanges` applies a page **and** its cursor in one
+SQLite transaction, so the cursor never moves past a change that was not
+applied. If the request fails (network, 5xx, 429) or the payload is not
+valid, nothing is applied and the cursor does not move. Applying the same
+page twice changes nothing.
+
+| Local line | Server change | Result |
+|---|---|---|
+| Synchronized (1) | updated | local value replaced by the server value |
+| Synchronized (1) | **deleted** | local line removed |
+| Pending (0) or needs attention (2) | updated | local value kept; an open conflict shows the new server value; a pending edit meets the usual 409 on upload |
+| Pending (0) or needs attention (2) | **deleted** | local value kept, state 2 `conflict`, `inv_server_deleted = 1` |
+| none | updated | line added |
+| none | deleted | nothing |
+
+A pending edit is never removed by the pull. An upload that meets a
+tombstone gets 409 `deleted_on_server` and becomes the same conflict, so the
+old value is **not** sent again and the line is **not** recreated.
+
+### Resolving a deleted line (`Problèmes de synchronisation`)
+
+The conflict shows "Ligne supprimée sur le serveur" and offers:
+
+* **Accepter la suppression**: the local line is removed. Its value is
+  first saved in `conflict_history`, so it can still be restored from the
+  history.
+* **Rétablir avec ma valeur**: the value is sent with `base_rev` = the
+  tombstone revision. The server restores the line (200 `restored`). If the
+  line was deleted outside the API (no tombstone), `base_rev = 0` recreates
+  it. Either way it is an explicit choice by the employee.
+
+If the line is deleted again or edited on the server before the upload, the
+server answers 409 again and the conflict is shown again.
+
+### Older servers and older phones
+
+* A server without the feed answers 404. The phone stops asking for the
+  session and behaves as before (upload only).
+* Phones 1.0.0 and 1.1.0 do not read the feed: a deleted line stays on them
+  until that inventory screen is refreshed, and their edits to it are
+  refused (409) and shown as failed.
 
 ## Logout and exit (`lib/sync/sync_guard.dart`)
 

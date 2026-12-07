@@ -14,6 +14,12 @@ class FakeServer {
   final Map<String, Map<String, dynamic>> inventory = {};
   int _invSeq = 0;
 
+  /// Change numbers (App\\Services\\SyncSequence): every write bumps it.
+  int changeSeq = 0;
+
+  /// False: server without the change feed (404, as before the deletion work).
+  bool feedSupported = true;
+
   /// Send `X-API-KEY`? false simulates a rotated / wrong key.
   bool apiKeyValid = true;
 
@@ -95,20 +101,48 @@ class FakeServer {
     final key = _key(b);
     final uuid = b['inv_uuid'] as String?;
     final clientRev = b['inv_client_rev'] as int?;
+    final baseRev = b['base_rev'] as int?;
+    final baseNo = b['base_no'] as int?;
     final existing = inventory[key];
     if (existing == null) {
-      final row = {..._identity(b), 'inv_no': ++_invSeq, 'inv_exp': b['inv_exp'], 'inv_qte': (b['inv_qte'] as num).toDouble(), 'inv_date': b['inv_date'], 'inv_rev': 1, 'inv_uuid': uuid, 'inv_client_rev': clientRev, 'inv_updated_at': _stamp(), 'inv_corrected': false};
+      if (uuid != null && baseRev != null && baseRev > 0 && baseNo != null) {
+        // Deleted outside the API: the copy came from the server.
+        return ApiResponse(statusCode: 409, body: {
+          'status': 'error',
+          'code': 'deleted_on_server',
+          'data': {..._identity(b), 'inv_no': null, 'inv_exp': null, 'inv_qte': null, 'inv_rev': null, 'inv_deleted': true},
+        });
+      }
+      final row = {..._identity(b), 'inv_no': ++_invSeq, 'inv_exp': b['inv_exp'], 'inv_qte': (b['inv_qte'] as num).toDouble(), 'inv_date': b['inv_date'], 'inv_rev': 1, 'inv_uuid': uuid, 'inv_client_rev': clientRev, 'inv_updated_at': _stamp(), 'inv_corrected': false, 'inv_deleted': false, 'inv_seq': ++changeSeq};
       inventory[key] = row;
       return ApiResponse(statusCode: 201, body: {'status': 'success', 'code': 'created', 'data': Map.of(row)});
     }
     final rev = existing['inv_rev'] as int;
+    if (existing['inv_deleted'] == true) {
+      if (uuid != null && baseRev == rev) {
+        existing
+          ..['inv_exp'] = b['inv_exp']
+          ..['inv_qte'] = (b['inv_qte'] as num).toDouble()
+          ..['inv_updated_at'] = _stamp()
+          ..['inv_rev'] = rev + 1
+          ..['inv_uuid'] = uuid
+          ..['inv_client_rev'] = clientRev
+          ..['inv_deleted'] = false
+          ..['inv_seq'] = ++changeSeq;
+        return ApiResponse(statusCode: 200, body: {'status': 'success', 'code': 'restored', 'data': Map.of(existing)});
+      }
+      return ApiResponse(statusCode: 409, body: {'status': 'error', 'code': 'deleted_on_server', 'data': Map.of(existing)});
+    }
+    if (uuid != null && baseNo != null && baseNo != existing['inv_no']) {
+      return ApiResponse(statusCode: 409, body: {'status': 'error', 'code': 'stale_revision', 'data': Map.of(existing)});
+    }
     if (uuid != null) {
       if (existing['inv_uuid'] == uuid) {
         final applied = existing['inv_client_rev'] as int?;
         if (clientRev != null && applied != null && clientRev <= applied) {
           return ApiResponse(statusCode: 200, body: {'status': 'success', 'code': 'already_applied', 'data': Map.of(existing)});
         }
-      } else if (b['base_rev'] != rev) {
+      } else if (baseRev != rev) {
         return ApiResponse(statusCode: 409, body: {'status': 'error', 'code': 'stale_revision', 'data': Map.of(existing)});
       }
     } else if (existing['inv_corrected'] == true) {
@@ -122,7 +156,8 @@ class FakeServer {
       ..['inv_updated_at'] = _stamp()
       ..['inv_rev'] = rev + 1
       ..['inv_uuid'] = uuid
-      ..['inv_client_rev'] = clientRev;
+      ..['inv_client_rev'] = clientRev
+      ..['inv_seq'] = ++changeSeq;
     return ApiResponse(statusCode: 200, body: {'status': 'success', 'code': 'updated', 'data': Map.of(existing)});
   }
 
@@ -146,7 +181,50 @@ class FakeServer {
       ..['inv_qte'] = qte
       ..['inv_rev'] = (row['inv_rev'] as int) + 1
       ..['inv_uuid'] = null
-      ..['inv_client_rev'] = null;
+      ..['inv_client_rev'] = null
+      ..['inv_seq'] = ++changeSeq;
+  }
+
+  /// Back-office DELETE /invontaies/{id}: tombstone (new revision and change
+  /// number). [hard]: the row is removed outside the API (manual SQL).
+  void adminDelete(String key, {bool hard = false}) {
+    if (hard) {
+      inventory.remove(key);
+      return;
+    }
+    final row = inventory[key]!;
+    row
+      ..['inv_deleted'] = true
+      ..['inv_rev'] = (row['inv_rev'] as int) + 1
+      ..['inv_uuid'] = null
+      ..['inv_client_rev'] = null
+      ..['inv_updated_at'] = _stamp()
+      ..['inv_seq'] = ++changeSeq;
+  }
+
+  /// POST /invontaies/{id}/restore.
+  void adminRestore(String key) {
+    final row = inventory[key]!;
+    row
+      ..['inv_deleted'] = false
+      ..['inv_rev'] = (row['inv_rev'] as int) + 1
+      ..['inv_updated_at'] = _stamp()
+      ..['inv_seq'] = ++changeSeq;
+  }
+
+  /// GET /invontaies/changes for employee [usrNo].
+  ApiResponse changes(int? usrNo, int since, int limit) {
+    if (!feedSupported) return const ApiResponse(statusCode: 404, body: {'message': 'Invontaie not found'});
+    final rows = inventory.values
+        .where((r) => (usrNo == null || r['inv_usr_no'] == usrNo) && (r['inv_seq'] as int) > since)
+        .toList()
+      ..sort((a, b) => (a['inv_seq'] as int).compareTo(b['inv_seq'] as int));
+    final page = rows.take(limit).map((r) => {...r, 'inv_date': (r['inv_date'] ?? '2026-12-01T10:00:00').toString()}).toList();
+    return ApiResponse(statusCode: 200, body: {
+      'data': page,
+      'next_since': page.isEmpty ? since : page.last['inv_seq'],
+      'has_more': rows.length > limit,
+    });
   }
 }
 
@@ -247,9 +325,13 @@ class FakeApi implements SyncApi {
   @override
   Future<ApiResponse> fetchInventory({required int usrNo, required int lempNo, required int pntgNo}) => _call('fetchInventory', () {
     final rows = server.inventory.values
-        .where((r) => r['inv_usr_no'] == usrNo && r['inv_lemp_no'] == lempNo && r['inv_pntg_no'] == pntgNo)
+        .where((r) => r['inv_deleted'] != true && r['inv_usr_no'] == usrNo && r['inv_lemp_no'] == lempNo && r['inv_pntg_no'] == pntgNo)
         .map((r) => {...r, 'inv_date': (r['inv_date'] ?? '2026-12-01T10:00:00').toString()})
         .toList();
     return ApiResponse(statusCode: 200, body: rows);
   });
+
+  @override
+  Future<ApiResponse> fetchInventoryChanges({required int since, int limit = 500}) =>
+      _call('fetchInventoryChanges', () => server.changes(actingAs, since, limit));
 }

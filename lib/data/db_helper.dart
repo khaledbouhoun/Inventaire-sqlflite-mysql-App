@@ -29,7 +29,7 @@ class DBHelper {
   /// File name of the local database. The old backup code used another name
   /// ('InvontaireData.db') and therefore never exported anything.
   static const String databaseName = 'zakawatt_inventaire_Database.db';
-  static const int schemaVersion = 4;
+  static const int schemaVersion = 5;
 
   Database? _db;
   Future<Database>? _opening;
@@ -103,6 +103,7 @@ class DBHelper {
     ''');
     await _migrateToV3(db, freshInstall: true);
     await _migrateToV4(db);
+    await _migrateToV5(db);
   }
 
   static Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
@@ -115,6 +116,18 @@ class DBHelper {
     if (oldVersion < 4) {
       await _migrateToV4(db);
     }
+    if (oldVersion < 5) {
+      await _migrateToV5(db);
+    }
+  }
+
+  /// v5: remote deletions. `inv_server_deleted` marks a local line whose
+  /// server line was deleted (shown as a conflict, never dropped silently);
+  /// `sync_cursor` holds each employee's position in the server change feed.
+  /// Additive only: existing rows and pending edits are untouched.
+  static Future<void> _migrateToV5(Database db) async {
+    await _addColumn(db, 'invontaie', 'inv_server_deleted INTEGER DEFAULT 0');
+    await db.execute('CREATE TABLE IF NOT EXISTS sync_cursor (name TEXT PRIMARY KEY, value INTEGER NOT NULL)');
   }
 
   /// v4: server metadata shown during a conflict + history of the values an
@@ -637,6 +650,7 @@ class DBHelper {
           'inv_server_rev': null,
           'inv_server_updated_at': null,
           'inv_server_corrected': 0,
+          'inv_server_deleted': 0,
           'retry_count': 0,
         },
         where: 'inv_no = ? AND inv_client_rev = ?',
@@ -677,6 +691,7 @@ class DBHelper {
         if (server != null) 'inv_server_rev': server.invRev,
         if (server != null) 'inv_server_updated_at': server.invServerUpdatedAt?.toIso8601String(),
         if (server != null) 'inv_server_corrected': server.invServerCorrected ? 1 : 0,
+        if (server != null) 'inv_server_deleted': server.invServerDeleted ? 1 : 0,
         if (server?.invServerNo != null) 'inv_server_no': server!.invServerNo,
       },
       where: 'inv_no = ? AND inv_client_rev = ?',
@@ -737,7 +752,8 @@ class DBHelper {
           line.invClientRev == expectedClientRev &&
           line.invServerRev == expectedServerRev;
       if (!stillTheSameConflict) return ConflictResolution.stale;
-      if (!keepLocal && line.invServerRev == null) return ConflictResolution.stale;
+      final deleted = line.invServerDeleted;
+      if (!keepLocal && line.invServerRev == null && !deleted) return ConflictResolution.stale;
 
       await txn.insert('conflict_history', {
         'inv_no': line.invNo,
@@ -749,10 +765,12 @@ class DBHelper {
         'inv_prd_no': line.invPrdNo,
         'inv_prd_nom': line.invPrdNom,
         'action': keepLocal ? ConflictHistoryEntry.keptLocal : ConflictHistoryEntry.tookServer,
-        'discarded_exp': keepLocal ? line.invServerExp : line.invExp,
-        'discarded_qte': keepLocal ? line.invServerQte : line.invQte,
-        'kept_exp': keepLocal ? line.invExp : line.invServerExp,
-        'kept_qte': keepLocal ? line.invQte : line.invServerQte,
+        // Accepting a deletion keeps nothing on the server side: the local
+        // value is what is discarded (restorable from the history).
+        'discarded_exp': keepLocal ? (deleted ? null : line.invServerExp) : line.invExp,
+        'discarded_qte': keepLocal ? (deleted ? null : line.invServerQte) : line.invQte,
+        'kept_exp': keepLocal ? line.invExp : (deleted ? null : line.invServerExp),
+        'kept_qte': keepLocal ? line.invQte : (deleted ? null : line.invServerQte),
         'server_rev': line.invServerRev,
         'server_corrected': line.invServerCorrected ? 1 : 0,
         'created_at': _now(),
@@ -766,13 +784,29 @@ class DBHelper {
         'inv_server_rev': null,
         'inv_server_updated_at': null,
         'inv_server_corrected': 0,
+        'inv_server_deleted': 0,
         'retry_count': 0,
       };
+      if (!keepLocal && deleted) {
+        // "Accept the deletion": the line leaves the phone (its value is in
+        // conflict_history, restorable).
+        final n = await txn.delete(
+          'invontaie',
+          where: 'inv_no = ? AND inv_client_rev = ? AND is_uploaded = ?',
+          whereArgs: [invNo, expectedClientRev, SyncState.failed],
+        );
+        if (n != 1) throw StateError('conflict line changed during resolution');
+        return ConflictResolution.applied;
+      }
       final values = keepLocal
           ? {
               ...cleared,
               'is_uploaded': SyncState.pending,
-              'inv_rev': line.invServerRev ?? line.invRev,
+              // Deleted on the server: send the tombstone's revision to
+              // restore the line with this value, or 0 (explicit recreate)
+              // when the line was removed without a tombstone.
+              'inv_rev': deleted ? (line.invServerRev ?? 0) : (line.invServerRev ?? line.invRev),
+              if (deleted && line.invServerRev == null) 'inv_server_no': null,
               'inv_client_rev': line.invClientRev + 1,
             }
           : {
@@ -947,6 +981,7 @@ class DBHelper {
                   'inv_server_rev': s.invRev,
                   'inv_server_updated_at': s.invServerUpdatedAt?.toIso8601String(),
                   'inv_server_corrected': s.invServerCorrected ? 1 : 0,
+                  'inv_server_deleted': 0,
                 },
               },
               where: 'inv_no = ?',
@@ -992,6 +1027,143 @@ class DBHelper {
           await txn.delete('invontaie', where: 'inv_no = ?', whereArgs: [l.invNo]);
         }
       }
+    });
+  }
+
+  // ========================= CHANGE FEED =========================
+
+  static String inventoryCursorName(int usrNo) => 'inv_changes:$usrNo';
+
+  /// Last change number of the server feed applied for [usrNo] (0: none).
+  Future<int> getInventoryCursor(int usrNo) async {
+    final db = await database;
+    final rows = await db.query('sync_cursor', where: 'name = ?', whereArgs: [inventoryCursorName(usrNo)], limit: 1);
+    return rows.isEmpty ? 0 : (rows.first['value'] as int);
+  }
+
+  /// Applies one page of the server change feed (GET /invontaies/changes)
+  /// for [usrNo] and moves the cursor to [nextSince] IN THE SAME
+  /// TRANSACTION: if anything fails, neither the lines nor the cursor change,
+  /// and the same page is fetched again next time.
+  ///
+  /// The server is the authority for what it has confirmed; unsynchronized
+  /// local work is never overwritten or dropped:
+  ///  * live line   → synchronized local copies take the server value (one
+  ///    copy kept, inserted if missing); an unsent edit is left as it is, a
+  ///    line in conflict gets the fresh server snapshot;
+  ///  * tombstone   → synchronized local copies are removed; an unsent or
+  ///    refused local value becomes a "deleted on the server" conflict the
+  ///    employee must resolve (keep = restore on the server, or accept).
+  Future<ChangeApplyResult> applyInventoryChanges({
+    required int usrNo,
+    required List<Invontaie> changes,
+    required int nextSince,
+  }) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final result = ChangeApplyResult();
+      final cursorRows = await txn.query('sync_cursor', where: 'name = ?', whereArgs: [inventoryCursorName(usrNo)], limit: 1);
+      final current = cursorRows.isEmpty ? 0 : cursorRows.first['value'] as int;
+
+      for (final c in changes) {
+        if (c.invUsrNo != usrNo || c.invPrdNo == null) continue;
+        final copies = (await txn.query(
+          'invontaie',
+          where: 'inv_usr_no = ? AND inv_lemp_no = ? AND inv_pntg_no = ? AND inv_prd_no = ?',
+          whereArgs: [usrNo, c.invLempNo, c.invPntgNo, c.invPrdNo],
+          orderBy: 'inv_no DESC',
+        )).map(Invontaie.fromJson).toList();
+        final unsynced = copies.where((l) => l.isUploaded != SyncState.synced).toList();
+        final synced = copies.where((l) => l.isUploaded == SyncState.synced).toList();
+
+        if (c.invServerDeleted) {
+          for (final d in synced) {
+            await txn.delete('invontaie', where: 'inv_no = ?', whereArgs: [d.invNo]);
+            result.removed++;
+          }
+          for (final u in unsynced) {
+            await txn.update(
+              'invontaie',
+              {
+                'is_uploaded': SyncState.failed,
+                'sync_error_code': SyncErrorCode.conflict,
+                'sync_error': 'Ligne supprimée sur le serveur (votre valeur : ${u.invExp ?? u.invQte}).',
+                'inv_server_deleted': 1,
+                'inv_server_rev': c.invRev,
+                'inv_server_qte': c.invQte,
+                'inv_server_exp': c.invExp,
+                'inv_server_no': c.invServerNo,
+                'inv_server_updated_at': c.invServerUpdatedAt?.toIso8601String(),
+                'inv_server_corrected': c.invServerCorrected ? 1 : 0,
+              },
+              where: 'inv_no = ? AND inv_client_rev = ?',
+              whereArgs: [u.invNo, u.invClientRev],
+            );
+            final alreadyKnown =
+                u.isUploaded == SyncState.failed && u.syncErrorCode == SyncErrorCode.conflict && u.invServerDeleted && u.invServerRev == c.invRev;
+            if (!alreadyKnown) result.deletedConflicts++;
+          }
+          continue;
+        }
+
+        if (unsynced.isNotEmpty) {
+          for (final u in unsynced.where((u) => u.isUploaded == SyncState.failed && u.syncErrorCode == SyncErrorCode.conflict)) {
+            await txn.update(
+              'invontaie',
+              {
+                'inv_server_deleted': 0,
+                'inv_server_rev': c.invRev,
+                'inv_server_qte': c.invQte,
+                'inv_server_exp': c.invExp,
+                'inv_server_no': c.invServerNo,
+                'inv_server_updated_at': c.invServerUpdatedAt?.toIso8601String(),
+                'inv_server_corrected': c.invServerCorrected ? 1 : 0,
+              },
+              where: 'inv_no = ? AND inv_client_rev = ?',
+              whereArgs: [u.invNo, u.invClientRev],
+            );
+          }
+          // Synchronized duplicates of the same identity are redundant.
+          for (final d in synced) {
+            await txn.delete('invontaie', where: 'inv_no = ?', whereArgs: [d.invNo]);
+          }
+          continue;
+        }
+
+        final values = <String, Object?>{
+          'inv_lemp_no': c.invLempNo,
+          if (c.invLempNom != null) 'inv_lemp_nom': c.invLempNom,
+          'inv_pntg_no': c.invPntgNo,
+          if (c.invPntgNom != null) 'inv_pntg_nom': c.invPntgNom,
+          'inv_usr_no': usrNo,
+          if (c.invUsrNom != null) 'inv_usr_nom': c.invUsrNom,
+          'inv_prd_no': c.invPrdNo,
+          if (c.invPrdNom != null) 'inv_prd_nom': c.invPrdNom,
+          'inv_exp': c.invExp,
+          'inv_qte': c.invQte,
+          if (c.invDate != null) 'inv_date': c.invDate!.toIso8601String(),
+          'is_uploaded': SyncState.synced,
+          'inv_rev': c.invRev,
+          'inv_server_no': c.invServerNo,
+          'inv_server_deleted': 0,
+        };
+        if (synced.isEmpty) {
+          await txn.insert('invontaie', {...values, 'inv_uuid': newUuid(), 'inv_client_rev': 1, 'retry_count': 0});
+        } else {
+          await txn.update('invontaie', values, where: 'inv_no = ?', whereArgs: [synced.first.invNo]);
+          for (final d in synced.skip(1)) {
+            await txn.delete('invontaie', where: 'inv_no = ?', whereArgs: [d.invNo]);
+          }
+        }
+        result.updated++;
+      }
+
+      // The cursor only moves forward, and only with the page it belongs to.
+      if (nextSince > current) {
+        await txn.insert('sync_cursor', {'name': inventoryCursorName(usrNo), 'value': nextSince},
+            conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      return result;
     });
   }
 

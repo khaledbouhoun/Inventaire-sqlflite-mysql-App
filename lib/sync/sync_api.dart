@@ -17,6 +17,11 @@ abstract class SyncApi {
   /// GET /gestqr/{lemp}/{usr} — 404 "Record not found" means an empty list.
   Future<ApiResponse> fetchGestQr(int lempNo, int usrNo);
   Future<ApiResponse> fetchInventory({required int usrNo, required int lempNo, required int pntgNo});
+
+  /// GET /invontaies/changes?since=&limit= — the employee's inventory
+  /// changes after [since], deletions included (tombstones). 404 on servers
+  /// that do not have the change feed yet.
+  Future<ApiResponse> fetchInventoryChanges({required int since, int limit = 500});
 }
 
 class HttpSyncApi implements SyncApi {
@@ -54,5 +59,10 @@ class HttpSyncApi implements SyncApi {
   @override
   Future<ApiResponse> fetchInventory({required int usrNo, required int lempNo, required int pntgNo}) => crud.get(
     Uri.parse(AppLink.invontaies).replace(queryParameters: {'usr_no': '$usrNo', 'lemp_no': '$lempNo', 'pntg_no': '$pntgNo'}).toString(),
+  );
+
+  @override
+  Future<ApiResponse> fetchInventoryChanges({required int since, int limit = 500}) => crud.get(
+    Uri.parse('${AppLink.invontaies}/changes').replace(queryParameters: {'since': '$since', 'limit': '$limit'}).toString(),
   );
 }

@@ -33,7 +33,7 @@ class Device {
   /// [user]: the phone runs like the app, logged in as that employee: only
   /// their records are uploaded, with their token. Without it every pending
   /// record is uploaded without a token (legacy behaviour).
-  static Future<Device> create(FakeServer server, {String? path, int? user, DateTime Function()? clock}) async {
+  static Future<Device> create(FakeServer server, {String? path, int? user, DateTime Function()? clock, int feedPageSize = 500}) async {
     final file = path ?? p.join((await Directory.systemTemp.createTemp('inv_dev_')).path, 'db.sqlite');
     final db = await openTestDb(file);
     final api = FakeApi(server);
@@ -45,6 +45,7 @@ class Device {
       enableTimers: false,
       currentUserNo: user == null ? null : () => device.user,
       clock: clock,
+      feedPageSize: feedPageSize,
     );
     device = Device._(db, api, sync, file);
     if (user != null) device.login(user);

@@ -41,6 +41,11 @@ class Invontaie {
   DateTime? invServerUpdatedAt;
   bool invServerCorrected;
 
+  /// The server reported this line as deleted (tombstone, or missing). Set
+  /// on a local line in conflict; on a server payload, the line itself is a
+  /// tombstone.
+  bool invServerDeleted;
+
   String? syncError;
   String? syncErrorCode;
   int retryCount;
@@ -68,6 +73,7 @@ class Invontaie {
     this.invServerRev,
     this.invServerUpdatedAt,
     this.invServerCorrected = false,
+    this.invServerDeleted = false,
     this.syncError,
     this.syncErrorCode,
     this.retryCount = 0,
@@ -80,7 +86,8 @@ class Invontaie {
   Invontaie.fromJson(Map<String, dynamic> json)
     : invClientRev = _int(json['inv_client_rev']) ?? 1,
       retryCount = _int(json['retry_count']) ?? 0,
-      invServerCorrected = _int(json['inv_server_corrected']) == 1 {
+      invServerCorrected = _int(json['inv_server_corrected']) == 1,
+      invServerDeleted = _int(json['inv_server_deleted']) == 1 {
     invNo = _int(json['inv_no']);
     invLempNo = _int(json['inv_lemp_no']);
     invLempNom = json['inv_lemp_nom'];
@@ -111,10 +118,14 @@ class Invontaie {
   /// Builds from a server line (GET /invontaies or a POST response `data`).
   factory Invontaie.fromServer(Map<String, dynamic> json) {
     final line = Invontaie.fromJson(json);
+    final deleted = json['inv_deleted'] == true || json['inv_deleted'] == 1;
     line
       ..invServerNo = _int(json['inv_no'])
       ..invNo = null
-      ..invRev = _int(json['inv_rev']) ?? 1
+      // A line deleted outside the API has no revision: keep null (base_rev
+      // 0 then recreates it explicitly), never pretend it was revision 1.
+      ..invRev = _int(json['inv_rev']) ?? (deleted ? null : 1)
+      ..invServerDeleted = deleted
       ..isUploaded = 1
       ..invUuid = null
       ..invClientRev = 1
@@ -152,6 +163,7 @@ class Invontaie {
     data['inv_server_rev'] = invServerRev;
     data['inv_server_updated_at'] = invServerUpdatedAt?.toIso8601String();
     data['inv_server_corrected'] = invServerCorrected ? 1 : 0;
+    data['inv_server_deleted'] = invServerDeleted ? 1 : 0;
     data['sync_error'] = syncError;
     data['sync_error_code'] = syncErrorCode;
     data['retry_count'] = retryCount;
@@ -170,5 +182,8 @@ class Invontaie {
     'inv_uuid': invUuid,
     'inv_client_rev': invClientRev,
     'base_rev': invRev,
+    // Server line this copy came from: lets the server notice that line was
+    // deleted and replaced by another one with the same identity.
+    if (invRev != null && invRev! > 0 && invServerNo != null) 'base_no': invServerNo,
   };
 }

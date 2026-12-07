@@ -85,6 +85,12 @@ class SyncReport {
   int failed = 0;
   int retryLater = 0;
 
+  /// Server changes applied from the change feed (lines updated/added/removed).
+  int downloaded = 0;
+
+  /// Unsent local values whose server line was deleted (to resolve).
+  int deletedOnServer = 0;
+
   /// Set when the pass stopped early.
   SyncAbort? aborted;
 
@@ -94,11 +100,14 @@ class SyncReport {
     uploaded += other.uploaded;
     failed += other.failed;
     retryLater += other.retryLater;
+    downloaded += other.downloaded;
+    deletedOnServer += other.deletedOnServer;
     aborted = other.aborted ?? aborted;
   }
 
   @override
-  String toString() => 'SyncReport(uploaded: $uploaded, failed: $failed, retryLater: $retryLater, aborted: $aborted)';
+  String toString() =>
+      'SyncReport(uploaded: $uploaded, failed: $failed, retryLater: $retryLater, downloaded: $downloaded, deletedOnServer: $deletedOnServer, aborted: $aborted)';
 }
 
 enum SyncAbort {
@@ -124,4 +133,20 @@ enum SyncAbort {
 Duration retryDelay(int attempt) {
   const steps = [5, 15, 30, 60, 120, 300];
   return Duration(seconds: steps[attempt.clamp(0, steps.length - 1)]);
+}
+
+/// What one page of the server change feed did on the phone.
+class ChangeApplyResult {
+  /// Synchronized lines updated or added from the server.
+  int updated = 0;
+
+  /// Synchronized lines removed because they were deleted on the server.
+  int removed = 0;
+
+  /// Unsent local values whose server line was deleted: kept, shown as
+  /// conflicts to resolve.
+  int deletedConflicts = 0;
+
+  @override
+  String toString() => 'ChangeApplyResult(updated: $updated, removed: $removed, deletedConflicts: $deletedConflicts)';
 }

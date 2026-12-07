@@ -182,6 +182,7 @@ class _SyncIssuesPageState extends State<SyncIssuesPage> {
 
   Widget _inventoryTile(Invontaie line) {
     final conflict = line.syncErrorCode == SyncErrorCode.conflict;
+    final deleted = conflict && line.invServerDeleted;
     final context = [line.invLempNom, line.invPntgNom].whereType<String>().where((s) => s.isNotEmpty).join(' / ');
     final mine = _value(line.invExp, line.invQte);
     final hasServer = line.invServerRev != null && (line.invServerQte != null || line.invServerExp != null);
@@ -189,11 +190,13 @@ class _SyncIssuesPageState extends State<SyncIssuesPage> {
     return _issueTile(
       title: 'Inventaire — ${_name(line.invPrdNo)}',
       code: line.invPrdNo,
-      reason: syncErrorLabel(line.syncErrorCode),
+      reason: deleted ? 'Ligne supprimée sur le serveur : votre saisie n\'a pas été envoyée.' : syncErrorLabel(line.syncErrorCode),
       detail: [
         if (context.isNotEmpty) context,
         if (conflict) 'Votre saisie : $mine',
-        if (conflict && theirs != null)
+        if (conflict && deleted)
+          'Ligne supprimée sur le serveur${line.invServerUpdatedAt == null ? '' : ' le ${_date(line.invServerUpdatedAt)}'}.',
+        if (conflict && !deleted && theirs != null)
           'Serveur : $theirs  (révision ${line.invServerRev}, modifiée le ${_date(line.invServerUpdatedAt)})',
         if (conflict && line.invServerCorrected) 'Valeur corrigée par un administrateur.',
         if (!conflict && (line.syncError ?? '').isNotEmpty) line.syncError!,
@@ -203,14 +206,25 @@ class _SyncIssuesPageState extends State<SyncIssuesPage> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                OutlinedButton(
-                  onPressed: _busy || theirs == null ? null : () => _confirmTakeServer(line, mine, theirs),
-                  child: const Text('Garder la valeur du serveur'),
-                ),
-                ElevatedButton(
-                  onPressed: _busy ? null : () => _confirmKeepMine(line, mine, theirs),
-                  child: const Text('Envoyer ma valeur'),
-                ),
+                if (deleted) ...[
+                  OutlinedButton(
+                    onPressed: _busy ? null : () => _confirmAcceptDeletion(line, mine),
+                    child: const Text('Accepter la suppression'),
+                  ),
+                  ElevatedButton(
+                    onPressed: _busy ? null : () => _confirmRestoreOnServer(line, mine),
+                    child: const Text('Rétablir avec ma valeur'),
+                  ),
+                ] else ...[
+                  OutlinedButton(
+                    onPressed: _busy || theirs == null ? null : () => _confirmTakeServer(line, mine, theirs),
+                    child: const Text('Garder la valeur du serveur'),
+                  ),
+                  ElevatedButton(
+                    onPressed: _busy ? null : () => _confirmKeepMine(line, mine, theirs),
+                    child: const Text('Envoyer ma valeur'),
+                  ),
+                ],
               ],
             )
           : null,
@@ -232,7 +246,11 @@ class _SyncIssuesPageState extends State<SyncIssuesPage> {
             Text(
               [
                 if (context.isNotEmpty) context,
-                took ? 'Valeur du serveur gardée le ${_date(h.createdAt)}' : 'Votre valeur envoyée le ${_date(h.createdAt)}',
+                took
+                    ? (h.keptExp == null && h.keptQte == null
+                          ? 'Suppression acceptée le ${_date(h.createdAt)}'
+                          : 'Valeur du serveur gardée le ${_date(h.createdAt)}')
+                    : 'Votre valeur envoyée le ${_date(h.createdAt)}',
                 took ? 'Votre saisie mise de côté : ${_value(h.discardedExp, h.discardedQte)}' : 'Valeur serveur remplacée : ${_value(h.discardedExp, h.discardedQte)}',
                 if (h.restoredAt != null) 'Restaurée le ${_date(h.restoredAt)}',
               ].join('\n'),
@@ -300,6 +318,41 @@ class _SyncIssuesPageState extends State<SyncIssuesPage> {
       'La valeur du serveur${theirs == null ? '' : ' ($theirs)'} sera remplacée par votre saisie ($mine).'
           '${line.invServerCorrected ? '\n\nAttention : la valeur du serveur a été corrigée par un administrateur.' : ''}',
       'Remplacer',
+    );
+    if (!ok) return;
+    await _resolve(
+      (usrNo) => app.dbHelper.resolveConflictKeepLocal(
+        line.invNo!,
+        expectedClientRev: line.invClientRev,
+        expectedServerRev: line.invServerRev,
+        usrNo: usrNo,
+      ),
+    );
+  }
+
+  Future<void> _confirmAcceptDeletion(Invontaie line, String mine) async {
+    final ok = await _confirm(
+      'Accepter la suppression ?',
+      'Cette ligne a été supprimée sur le serveur. Votre saisie ($mine) sera retirée de ce téléphone.\n\n'
+          'Elle est conservée dans l\'historique et pourra être restaurée.',
+      'Accepter',
+    );
+    if (!ok) return;
+    await _resolve(
+      (usrNo) => app.dbHelper.resolveConflictTakeServer(
+        line.invNo!,
+        expectedClientRev: line.invClientRev,
+        expectedServerRev: line.invServerRev,
+        usrNo: usrNo,
+      ),
+    );
+  }
+
+  Future<void> _confirmRestoreOnServer(Invontaie line, String mine) async {
+    final ok = await _confirm(
+      'Rétablir la ligne ?',
+      'Cette ligne a été supprimée sur le serveur. Elle sera rétablie avec votre saisie ($mine).',
+      'Rétablir',
     );
     if (!ok) return;
     await _resolve(
