@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:invontaire_local/class/crud.dart';
 import 'package:invontaire_local/data/db_helper.dart';
+import 'package:invontaire_local/data/model/conflict_history.dart';
 import 'package:invontaire_local/data/model/gestqr.dart';
 import 'package:invontaire_local/data/model/invontaie_model.dart';
 import 'package:invontaire_local/data/model/product_model.dart';
@@ -44,7 +45,10 @@ class SyncService extends GetxService {
     int? Function()? currentUserNo,
     DateTime Function()? clock,
     this.feedPageSize = 500,
-  }) : _preflight = preflight ?? (() async => await canReachServer() ? null : SyncAbort.offline),
+    this.autoResolveConflicts = false,
+    bool Function()? qrGenerationEnabled,
+  }) : _qrGenerationEnabled = qrGenerationEnabled ?? (() => true),
+       _preflight = preflight ?? (() async => await canReachServer() ? null : SyncAbort.offline),
        _currentUserNo = currentUserNo,
        _clock = clock ?? DateTime.now;
 
@@ -61,6 +65,19 @@ class SyncService extends GetxService {
   /// behaviour). Provider returning null: nobody logged in, nothing is sent.
   final int? Function()? _currentUserNo;
   final DateTime Function() _clock;
+
+  /// No "Éléments à vérifier" screen: a conflict is settled by keeping the
+  /// phone's value (sent again on top of the server's), a deletion on the
+  /// server meeting an unsent edit restores the line with that edit, and
+  /// refused records are retried at each refresh.
+  final bool autoResolveConflicts;
+
+  /// False for barcode clients: QR records missing on the server are not
+  /// sent again (the server refuses QR generation).
+  final bool Function() _qrGenerationEnabled;
+
+  /// Extra passes allowed per request after conflicts were settled.
+  int _autoPasses = 0;
 
   /// No request is sent before this time (server Retry-After).
   DateTime? _notBefore;
@@ -188,11 +205,18 @@ class SyncService extends GetxService {
     final total = SyncReport();
     isSyncing.value = true;
     try {
+      _autoPasses = 0;
       do {
         _again = false;
         final pass = await runExclusive(_runOnce);
         total.add(pass);
         if (pass.aborted != null) break;
+        // Conflicts met in this pass were settled automatically: send the
+        // settled values now (at most twice, so two phones can't ping-pong).
+        if (autoResolveConflicts && pass.failed > 0 && _autoPasses < 2 && await _settleConflicts() > 0) {
+          _autoPasses++;
+          _again = true;
+        }
       } while (_again);
     } catch (e, s) {
       debugPrint('Sync pass crashed: $e\n$s');
@@ -319,6 +343,8 @@ class SyncService extends GetxService {
       return report;
     }
 
+    if (autoResolveConflicts) await _settleConflicts();
+
     _deferredProducts.clear();
     _deferredQr.clear();
     _waitingProducts.clear();
@@ -350,12 +376,50 @@ class SyncService extends GetxService {
     } else if (report.retryLater > 0) {
       lastError.value = 'Serveur momentanément indisponible : nouvel essai automatique.';
     } else if (report.deletedOnServer > 0) {
-      lastError.value = '${report.deletedOnServer} saisie(s) concernent des lignes supprimées sur le serveur : à vérifier.';
+      lastError.value = '${report.deletedOnServer} saisie(s) sur des lignes supprimées : nouvel essai automatique.';
     } else if (report.failed > 0) {
-      lastError.value = '${report.failed} élément(s) refusé(s) par le serveur : à vérifier.';
+      lastError.value = '${report.failed} élément(s) refusé(s) : nouvel essai automatique.';
     }
     debugPrint('Sync pass: $report');
     return report;
+  }
+
+  /// Keeps the phone's value for every inventory conflict of the current
+  /// employee (see [autoResolveConflicts]). Returns how many were settled.
+  Future<int> _settleConflicts() async {
+    var settled = 0;
+    for (final l in await db.getFailedInvontaies(usrNo: _scopeUser)) {
+      if (l.syncErrorCode != SyncErrorCode.conflict || l.invNo == null || l.invUsrNo == null) continue;
+      if (l.invServerRev == null && !l.invServerDeleted) continue; // nothing known to build on
+      try {
+        final r = await db.resolveConflictKeepLocal(
+          l.invNo!,
+          expectedClientRev: l.invClientRev,
+          expectedServerRev: l.invServerRev,
+          usrNo: l.invUsrNo!,
+        );
+        if (r == ConflictResolution.applied) settled++;
+      } catch (e) {
+        debugPrint('Conflict not settled: $e');
+      }
+    }
+    return settled;
+  }
+
+  /// A 200/201 counts only if the body is the server's answer about this
+  /// record. Anything else (a Wi-Fi login page, a proxy, a wrong address
+  /// answering 200) never marks a record as sent: it is retried.
+  static const SyncDecision _unconfirmed =
+      SyncDecision(SyncDecisionKind.retry, errorCode: SyncErrorCode.server, message: 'Réponse du serveur non reconnue');
+
+  bool _confirmsInventory(ApiResponse res, Invontaie line) {
+    final data = res.body is Map ? (res.body as Map)['data'] : null;
+    return data is Map && '${data['inv_prd_no']}' == '${line.invPrdNo}' && (data['inv_usr_no'] as num?)?.toInt() == line.invUsrNo;
+  }
+
+  bool _confirmsProduct(ApiResponse res, String prdNo) {
+    final b = res.body;
+    return b is Map && '${b['prd_no']}' == prdNo;
   }
 
   /// Applies a transient/abort decision. Returns true if the pass must stop.
@@ -415,6 +479,7 @@ class SyncService extends GetxService {
       }
       var d = classifyUpload(res);
       int? serverNo = _serverGestQrNo(res, g);
+      if (d.kind == SyncDecisionKind.synced && serverNo == null) d = _unconfirmed;
       if (d.kind == SyncDecisionKind.conflict) {
         // 409 duplicate: the record already existed and the server stored
         // the QR value anyway. Synchronized if it is the same record.
@@ -455,7 +520,8 @@ class SyncService extends GetxService {
       if (no == null || no.isEmpty || qr == null || qr.isEmpty) continue;
       if (_deferredProducts.contains(no) || _waitingProducts.contains(no)) continue;
       final res = await api.uploadProductQr(no, qr);
-      final d = classifyUpload(res);
+      var d = classifyUpload(res);
+      if (d.kind == SyncDecisionKind.synced && !_confirmsProduct(res, no)) d = _unconfirmed;
       switch (d.kind) {
         case SyncDecisionKind.synced:
           await db.markProductAsUploaded(no, sentQr: qr);
@@ -478,6 +544,7 @@ class SyncService extends GetxService {
       final res = await api.uploadGestQr(g);
       var d = classifyUpload(res);
       int? serverNo = _serverGestQrNo(res, g);
+      if (d.kind == SyncDecisionKind.synced && serverNo == null) d = _unconfirmed;
 
       if (d.kind == SyncDecisionKind.conflict) {
         // 409: only "already there" if the server holds the same
@@ -557,6 +624,7 @@ class SyncService extends GetxService {
       final res = await api.uploadInventory(line);
       var d = classifyUpload(res);
       final server = _serverLine(res);
+      if (d.kind == SyncDecisionKind.synced && !_confirmsInventory(res, line)) d = _unconfirmed;
 
       // A deleted server line is never "the same value", even if the
       // tombstone kept the number this phone is sending.
@@ -654,27 +722,44 @@ class SyncService extends GetxService {
 
   // ================= Downloads (refresh) =================
 
-  /// Home / QR refresh: uploads pending work first, then downloads and merges
-  /// QR records and products. A failed download never touches local data.
-  Future<RefreshResult> refreshCatalog({required int lempNo, required int usrNo}) async {
-    await requestSync(reason: 'before_refresh');
-    return runExclusive(() async {
-      final result = RefreshResult();
+  static const String productsEtagKey = 'products_etag';
 
-      final qr = await api.fetchGestQr(lempNo, usrNo);
-      final qrList = _parseQrList(qr);
-      if (qrList != null) {
-        await db.mergeServerGestQr(lempNo, usrNo, qrList);
+  /// Home / QR refresh: uploads pending work first, then downloads QR
+  /// records and products (both at the same time) and merges them. A failed
+  /// download never touches local data. An unchanged product list is not
+  /// downloaded again (ETag / 304).
+  Future<RefreshResult> refreshCatalog({required int lempNo, required int usrNo}) async {
+    if (autoResolveConflicts) await _retryRefused(usrNo);
+    await requestSync(reason: 'before_refresh');
+    final requeued = await runExclusive(() async {
+      final result = RefreshResult();
+      final etag = await db.countProducts() > 0 ? await db.getMeta(productsEtagKey) : null;
+      final answers = await Future.wait([api.fetchGestQr(lempNo, usrNo), api.fetchProducts(etag: etag)]);
+      final qr = answers[0];
+      final prd = answers[1];
+
+      var requeued = 0;
+      final parsed = _parseQrList(qr);
+      if (parsed != null) {
+        requeued = await db.mergeServerGestQr(
+          lempNo,
+          usrNo,
+          parsed.live,
+          deletedOnServer: parsed.tombstones ? parsed.deleted : null,
+          resendMissing: _qrGenerationEnabled(),
+        );
         result.gestQrOk = true;
       } else {
         result.lastFailure = qr;
       }
 
-      final prd = await api.fetchProducts();
-      if (prd.isSuccess && prd.body is List) {
+      if (prd.answered && prd.statusCode == 304) {
+        result.productsOk = true; // unchanged since the last download
+      } else if (prd.isSuccess && prd.body is List) {
         try {
           final list = (prd.body as List).map((e) => Product.fromJson(Map<String, dynamic>.from(e as Map))).toList();
           await db.mergeServerProducts(list);
+          await db.setMeta(productsEtagKey, prd.headers['etag']);
           result.productsOk = true;
         } catch (e) {
           debugPrint('Products payload rejected: $e');
@@ -684,37 +769,69 @@ class SyncService extends GetxService {
       }
 
       await refreshCounts();
-      return result;
+      return (result, requeued);
     });
+    // QR records that vanished from the server go out again now.
+    if (requeued.$2 > 0) await requestSync(reason: 'resend_missing');
+    return requeued.$1;
   }
 
-  List<GestQr>? _parseQrList(ApiResponse r) {
+  /// Refused records go back to the queue (the cause may be fixed now).
+  Future<void> _retryRefused(int usrNo) async {
+    if (counts.value.failed == 0) return;
+    try {
+      await db.retryFailed(usrNo: usrNo);
+    } catch (e) {
+      debugPrint('retryFailed error: $e');
+    }
+  }
+
+  ({List<GestQr> live, Set<String> deleted, bool tombstones})? _parseQrList(ApiResponse r) {
+    final tombstones = r.headers['x-sync-tombstones'] == '1';
     if (r.isSuccess && r.body is List) {
       try {
-        return (r.body as List).map((e) => GestQr.fromJson(Map<String, dynamic>.from(e as Map))).toList();
+        final live = <GestQr>[];
+        final deleted = <String>{};
+        for (final e in r.body as List) {
+          final m = Map<String, dynamic>.from(e as Map);
+          if (m['gqr_deleted'] == true || m['gqr_deleted'] == 1) {
+            deleted.add('${m['gqr_prd_no']}');
+          } else {
+            live.add(GestQr.fromJson(m));
+          }
+        }
+        return (live: live, deleted: deleted, tombstones: tombstones);
       } catch (e) {
         debugPrint('GestQr payload rejected: $e');
         return null;
       }
     }
-    // The API answers 404 "Record not found" for an employee without QR yet.
+    // Older servers answer 404 "Record not found" for an employee without QR yet.
     final body = r.body;
     if (r.answered && r.statusCode == 404 && body is Map && '${body['message']}'.toLowerCase().contains('not found')) {
-      return const <GestQr>[];
+      return (live: const <GestQr>[], deleted: const <String>{}, tombstones: false);
     }
     return null;
   }
 
   /// Inventory screen refresh for one context (user + emplacement + round).
   Future<RefreshResult> refreshInventory({required int usrNo, required int lempNo, required int pntgNo}) async {
+    if (autoResolveConflicts) await _retryRefused(usrNo);
     await requestSync(reason: 'before_inventory_refresh');
-    return runExclusive(() async {
+    final out = await runExclusive(() async {
       final result = RefreshResult();
+      var requeued = 0;
       final res = await api.fetchInventory(usrNo: usrNo, lempNo: lempNo, pntgNo: pntgNo);
       if (res.isSuccess && res.body is List) {
         try {
           final lines = (res.body as List).map((e) => Invontaie.fromServer(Map<String, dynamic>.from(e as Map))).toList();
-          await db.mergeServerInventory(usrNo: usrNo, lempNo: lempNo, pntgNo: pntgNo, server: lines);
+          requeued = await db.mergeServerInventory(
+            usrNo: usrNo,
+            lempNo: lempNo,
+            pntgNo: pntgNo,
+            server: lines,
+            withTombstones: res.headers['x-sync-tombstones'] == '1',
+          );
           result.inventoryOk = true;
         } catch (e) {
           debugPrint('Inventory payload rejected: $e');
@@ -723,8 +840,11 @@ class SyncService extends GetxService {
         result.lastFailure = res;
       }
       await refreshCounts();
-      return result;
+      return (result, requeued);
     });
+    // Lines that vanished from the server are sent again now.
+    if (out.$2 > 0) await requestSync(reason: 'resend_missing');
+    return out.$1;
   }
 
   /// Sync as much as possible before logout / exit; returns what is still

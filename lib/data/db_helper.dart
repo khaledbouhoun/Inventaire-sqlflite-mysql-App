@@ -29,7 +29,7 @@ class DBHelper {
   /// File name of the local database. The old backup code used another name
   /// ('InvontaireData.db') and therefore never exported anything.
   static const String databaseName = 'zakawatt_inventaire_Database.db';
-  static const int schemaVersion = 6;
+  static const int schemaVersion = 7;
 
   Database? _db;
   Future<Database>? _opening;
@@ -105,6 +105,7 @@ class DBHelper {
     await _migrateToV4(db);
     await _migrateToV5(db);
     await _migrateToV6(db);
+    await _migrateToV7(db);
   }
 
   static Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
@@ -123,6 +124,35 @@ class DBHelper {
     if (oldVersion < 6) {
       await _migrateToV6(db);
     }
+    if (oldVersion < 7) {
+      await _migrateToV7(db);
+    }
+  }
+
+  /// v7: small key/value store (e.g. the ETag of the product list, so an
+  /// unchanged list is not downloaded again). Additive only.
+  static Future<void> _migrateToV7(Database db) async {
+    await db.execute('CREATE TABLE IF NOT EXISTS app_meta (name TEXT PRIMARY KEY, value TEXT)');
+  }
+
+  Future<String?> getMeta(String name) async {
+    final db = await database;
+    final rows = await db.query('app_meta', where: 'name = ?', whereArgs: [name], limit: 1);
+    return rows.isEmpty ? null : rows.first['value'] as String?;
+  }
+
+  Future<void> setMeta(String name, String? value) async {
+    final db = await database;
+    if (value == null) {
+      await db.delete('app_meta', where: 'name = ?', whereArgs: [name]);
+    } else {
+      await db.insert('app_meta', {'name': name, 'value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+  }
+
+  Future<int> countProducts() async {
+    final db = await database;
+    return Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM products')) ?? 0;
   }
 
   /// v6: barcode client mode. `prd_barcode` holds the barcode imported on
@@ -264,9 +294,46 @@ class DBHelper {
   ///  * a pending/failed row whose product is on the server is confirmed;
   ///  * every other pending/failed row is kept (renumbered if its provisional
   ///    number collides with a server number).
-  Future<void> mergeServerGestQr(int lempNo, int usrNo, List<GestQr> server) async {
+  ///
+  /// [deletedOnServer] (servers listing deletions): products whose QR record
+  /// the administrator deleted. A synchronized local record found neither
+  /// live nor deleted vanished without trace (row removed in the database):
+  /// with [resendMissing] it goes back to the queue instead of being
+  /// dropped, with its product QR value. Returns how many were re-queued.
+  Future<int> mergeServerGestQr(
+    int lempNo,
+    int usrNo,
+    List<GestQr> server, {
+    Set<String>? deletedOnServer,
+    bool resendMissing = false,
+  }) async {
     final db = await database;
-    await db.transaction((txn) async {
+    return db.transaction((txn) async {
+      var requeued = 0;
+      if (deletedOnServer != null && resendMissing) {
+        final live = server.map((g) => g.gqrPrdNo).toSet();
+        final synced = (await txn.query(
+          'gestqr',
+          where: 'gqr_lemp_no = ? AND gqr_usr_no = ? AND is_uploaded = ?',
+          whereArgs: [lempNo, usrNo, SyncState.synced],
+        )).map(GestQr.fromJson);
+        for (final g in synced) {
+          if (live.contains(g.gqrPrdNo) || deletedOnServer.contains(g.gqrPrdNo)) continue;
+          await txn.update(
+            'gestqr',
+            {'is_uploaded': SyncState.pending, 'sync_error': null, 'sync_error_code': null, 'retry_count': 0},
+            where: 'gqr_lemp_no = ? AND gqr_usr_no = ? AND gqr_no = ?',
+            whereArgs: [g.gqrLempNo, g.gqrUsrNo, g.gqrNo],
+          );
+          // The product's QR value goes with it (one generation request).
+          await txn.rawUpdate(
+            "UPDATE products SET uploaded = ?, sync_error = NULL, sync_error_code = NULL WHERE prd_no = ? AND prd_qr IS NOT NULL AND prd_qr != ''",
+            [SyncState.pending, g.gqrPrdNo],
+          );
+          requeued++;
+        }
+      }
+
       final local = (await txn.query(
         'gestqr',
         where: 'gqr_lemp_no = ? AND gqr_usr_no = ?',
@@ -318,6 +385,7 @@ class DBHelper {
         }, conflictAlgorithm: ConflictAlgorithm.replace);
       }
       await batch.commit(noResult: true);
+      return requeued;
     });
   }
 
@@ -508,6 +576,29 @@ class DBHelper {
     final db = await database;
     final rows = await db.query('products');
     return rows.map(Product.fromJson).toList();
+  }
+
+  /// Candidates for a scanned code, read straight from SQLite (indexed):
+  /// same barcode, product code (QR label "<prd_no> / ..."), or an all-digit
+  /// barcode equal without leading zeros. [findProductByScan] picks the match.
+  Future<List<Product>> findProductsByScan(String scanned) async {
+    final value = scanned.trim();
+    if (value.isEmpty) return const [];
+    final db = await database;
+    final code = value.split('/').first.trim();
+    final rows = await db.query(
+      'products',
+      where: 'prd_barcode = ? OR prd_no = ?',
+      whereArgs: [value, code],
+      limit: 5,
+    );
+    if (rows.isNotEmpty || !RegExp(r'^\d+$').hasMatch(value)) return rows.map(Product.fromJson).toList();
+    final digits = value.replaceFirst(RegExp(r'^0+'), '');
+    final padded = await db.rawQuery(
+      "SELECT * FROM products WHERE prd_barcode IS NOT NULL AND ltrim(prd_barcode, '0') = ? LIMIT 5",
+      [digits],
+    );
+    return padded.map(Product.fromJson).toList();
   }
 
   /// Products whose local QR value has not reached the server yet.
@@ -957,14 +1048,22 @@ class DBHelper {
   ///    refreshed for failed ones);
   ///  * synchronized local lines missing on the server are removed;
   ///  * pending/failed lines are never removed.
-  Future<void> mergeServerInventory({
+  ///
+  /// [withTombstones]: [server] also lists the lines deleted on the server
+  /// (inv_deleted). Then a synchronized local line is removed only when the
+  /// server says it was deleted; a line missing from the server entirely
+  /// (removed in the database) goes back to the queue and is sent again
+  /// (explicit recreate, base_rev 0). Returns how many were re-queued.
+  Future<int> mergeServerInventory({
     required int usrNo,
     required int lempNo,
     required int pntgNo,
     required List<Invontaie> server,
+    bool withTombstones = false,
   }) async {
     final db = await database;
-    await db.transaction((txn) async {
+    return db.transaction((txn) async {
+      var requeued = 0;
       final local = (await txn.query(
         'invontaie',
         where: 'inv_usr_no = ? AND inv_lemp_no = ? AND inv_pntg_no = ?',
@@ -978,7 +1077,17 @@ class DBHelper {
       }
 
       final seen = <String?>{};
-      for (final s in server) {
+      // Deleted on the server: synchronized copies go; unsent edits stay
+      // (their upload meets the deletion and is handled as a conflict).
+      for (final s in server.where((s) => s.invServerDeleted)) {
+        if (s.invUsrNo != usrNo || s.invLempNo != lempNo || s.invPntgNo != pntgNo) continue;
+        if (server.any((o) => !o.invServerDeleted && o.invPrdNo == s.invPrdNo && o.invUsrNo == usrNo && o.invLempNo == lempNo && o.invPntgNo == pntgNo)) continue;
+        seen.add(s.invPrdNo);
+        for (final d in (localByPrd[s.invPrdNo] ?? const <Invontaie>[]).where((l) => l.isUploaded == SyncState.synced)) {
+          await txn.delete('invontaie', where: 'inv_no = ?', whereArgs: [d.invNo]);
+        }
+      }
+      for (final s in server.where((s) => !s.invServerDeleted)) {
         if (s.invUsrNo != usrNo || s.invLempNo != lempNo || s.invPntgNo != pntgNo) continue;
         if (!seen.add(s.invPrdNo)) continue;
         final copies = localByPrd[s.invPrdNo] ?? const <Invontaie>[];
@@ -1037,12 +1146,34 @@ class DBHelper {
         }
       }
 
-      // Synchronized lines the server no longer has were deleted on the server.
       for (final l in local) {
-        if (l.isUploaded == SyncState.synced && !seen.contains(l.invPrdNo)) {
+        if (l.isUploaded != SyncState.synced || seen.contains(l.invPrdNo)) continue;
+        if (!withTombstones) {
+          // Older server: a missing line is taken as deleted on the server.
           await txn.delete('invontaie', where: 'inv_no = ?', whereArgs: [l.invNo]);
+          continue;
         }
+        // Not on the server, not deleted there: it vanished without trace.
+        // The phone's value is sent again (base_rev 0 = explicit recreate).
+        await txn.update(
+          'invontaie',
+          {
+            'is_uploaded': SyncState.pending,
+            'inv_rev': 0,
+            'inv_server_no': null,
+            'inv_uuid': (l.invUuid ?? '').isEmpty ? newUuid() : l.invUuid,
+            'inv_client_rev': l.invClientRev + 1,
+            'sync_error': null,
+            'sync_error_code': null,
+            'retry_count': 0,
+          },
+          where: 'inv_no = ?',
+          whereArgs: [l.invNo],
+        );
+        seen.add(l.invPrdNo);
+        requeued++;
       }
+      return requeued;
     });
   }
 

@@ -3,6 +3,26 @@
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 The app version in `pubspec.yaml` is `1.1.0+2`. No tagged releases exist yet, so this history comes from the git log.
 
+## [1.3.0+4] — sync you can trust, faster refresh
+
+Requires the backend with `?with_deleted=1` and the product ETag (older
+servers keep working with the previous behaviour).
+
+- A line or QR record marked as sent but missing on the server is sent
+  again. Only a deletion made by the administrator removes it from the phone.
+- A 200 answer that is not the server's confirmation (Wi-Fi login page,
+  proxy) never marks a record as sent.
+- The "Éléments à vérifier" screen is gone: conflicts keep the phone's
+  value, refused records are retried at each refresh.
+- When the connection comes back, Home, Inventaire and the QR page upload and
+  refresh by themselves. Pull down is the only refresh gesture.
+- Faster refresh: the product list is downloaded only when it changed (ETag),
+  QR records and products are fetched at the same time.
+- A scanned barcode is also looked up in the phone's database, so a product
+  downloaded after the page opened is found.
+- New short, simple dialogs and notifications.
+- SQLite schema 7 (`app_meta`, additive).
+
 ## [1.1.0+2] — production readiness
 
 Requires the backend from the same branch. Read the deployment sequence in

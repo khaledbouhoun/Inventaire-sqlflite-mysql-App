@@ -15,7 +15,6 @@ import 'package:invontaire_local/sync/sync_guard.dart';
 import 'package:invontaire_local/view/screen/invontaire.dart';
 import 'package:invontaire_local/view/screen/login.dart';
 import 'package:invontaire_local/view/screen/qrpage.dart';
-import 'package:invontaire_local/view/screen/sync_issues.dart';
 
 class HomeController extends GetxController with WidgetsBindingObserver {
   final Crud crud = Get.find<Crud>();
@@ -51,10 +50,15 @@ class HomeController extends GetxController with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     // Local data first (works offline), then the server refresh.
     _loadLocal().then((_) => onRefresh());
+    // Connection back: upload and refresh automatically.
+    _onlineWorker = ever<int>(appController.backOnline, (_) => onRefresh());
   }
+
+  Worker? _onlineWorker;
 
   @override
   void onClose() {
+    _onlineWorker?.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.onClose();
   }
@@ -105,7 +109,7 @@ class HomeController extends GetxController with WidgetsBindingObserver {
         final result = await appController.sync.refreshCatalog(lempNo: u!.usrLemp!, usrNo: u.usrNo!);
         debugPrint('Refresh: $result');
         if (!result.productsOk || !result.gestQrOk) {
-          dialogfun.showSnackWarning('Actualisation partielle', 'Le serveur n\'a pas répondu : les données locales sont conservées.');
+          dialogfun.showSnackWarning('Serveur injoignable', 'Données du téléphone conservées.');
         }
       }
     } catch (e) {
@@ -123,11 +127,13 @@ class HomeController extends GetxController with WidgetsBindingObserver {
   Future<void> _doRefresh() async {
     isLoading.value = products.isEmpty;
     try {
-      if (await appController.verifyOnline()) {
-        await refreshEmployeeContext();
-        await appController.refreshClientMode();
-      }
-      await fetchArticles();
+      // Assignment, client mode and catalog are fetched at the same time.
+      final online = await appController.verifyOnline();
+      await Future.wait([
+        if (online) refreshEmployeeContext(),
+        if (online) appController.refreshClientMode(),
+        fetchArticles(),
+      ]);
     } finally {
       isLoading.value = false;
     }
@@ -179,26 +185,23 @@ class HomeController extends GetxController with WidgetsBindingObserver {
 
   void goToQrCodeSettings() {
     if (!appController.qrGenerationEnabled) {
-      dialogfun.showWarningDialog('Génération désactivée', "Ce client utilise les codes-barres des produits : la génération de QR est désactivée.", null);
+      dialogfun.showWarningDialog('Génération désactivée', 'Ce client utilise les codes-barres.', null);
       return;
     }
     if (user?.usrLemp == null || user?.usrNo == null) {
-      dialogfun.showWarningDialog('Génération impossible', "Aucun emplacement n'est affecté à votre compte. Contactez l'administrateur.", null);
+      dialogfun.showWarningDialog('Génération impossible', 'Aucun emplacement affecté à votre compte.', null);
       return;
     }
     Get.to(() => QrPage())?.then((_) => appController.refreshPendingCounts());
   }
 
-  void goToSyncIssues() {
-    Get.to(() => const SyncIssuesPage())?.then((_) => appController.refreshPendingCounts());
-  }
-
   Future<void> exportDatabase() async {
     try {
       final path = await appController.dbHelper.exportDatabase();
-      dialogfun.showSuccessDialog('Sauvegarde effectuée', 'Copie de la base locale (toutes les saisies, y compris en attente) :\n$path', null);
+      dialogfun.showSuccessDialog('Sauvegarde effectuée', path, null);
     } catch (e) {
-      dialogfun.showErrorDialog('Sauvegarde impossible', '$e', null);
+      dialogfun.showErrorDialog('Sauvegarde impossible', 'Réessayez.', null);
+      debugPrint('Backup failed: $e');
     }
   }
 

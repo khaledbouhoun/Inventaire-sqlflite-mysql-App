@@ -32,14 +32,6 @@ class Home extends StatelessWidget {
                 icon: const Icon(Icons.more_vert_rounded, color: AppColor.black),
                 itemBuilder: (context) => const [
                   PopupMenuItem(
-                    value: 'refresh',
-                    child: ListTile(leading: Icon(Icons.refresh_rounded), title: Text('Actualiser'), contentPadding: EdgeInsets.zero),
-                  ),
-                  PopupMenuItem(
-                    value: 'issues',
-                    child: ListTile(leading: Icon(Icons.rule_rounded), title: Text('Éléments à vérifier'), contentPadding: EdgeInsets.zero),
-                  ),
-                  PopupMenuItem(
                     value: 'backup',
                     child: ListTile(leading: Icon(Icons.save_alt_rounded), title: Text('Sauvegarder la base'), contentPadding: EdgeInsets.zero),
                   ),
@@ -53,11 +45,7 @@ class Home extends StatelessWidget {
                   ),
                 ],
                 onSelected: (value) {
-                  if (value == 'refresh') {
-                    controller.onRefresh();
-                  } else if (value == 'issues') {
-                    controller.goToSyncIssues();
-                  } else if (value == 'backup') {
+                  if (value == 'backup') {
                     controller.exportDatabase();
                   } else if (value == 'logout') {
                     controller.onLogout();
@@ -89,7 +77,8 @@ class Home extends StatelessWidget {
                         pointage: controller.user?.usrPntgNom ?? '',
                       ),
                       const SizedBox(height: 12),
-                      _SyncCard(onShowIssues: controller.goToSyncIssues),
+                      // Refresh: pull down, or automatic when the connection comes back.
+                      const _SyncCard(),
                       const SizedBox(height: 24),
                       const Padding(
                         padding: EdgeInsets.only(left: 4, bottom: 10),
@@ -167,10 +156,9 @@ class _UserBadge extends StatelessWidget {
   }
 }
 
-/// Synchronization state: online/offline, pending, refused items, last sync.
+/// Synchronization state: online/offline, what is waiting, last sync.
 class _SyncCard extends StatelessWidget {
-  final VoidCallback onShowIssues;
-  const _SyncCard({required this.onShowIssues});
+  const _SyncCard();
 
   @override
   Widget build(BuildContext context) {
@@ -187,13 +175,13 @@ class _SyncCard extends StatelessWidget {
       );
       final st = styleOfSyncState(state);
       final last = sync.lastSuccess.value;
-      final detail = sync.lastError.value;
       final pendingQr = c.pendingQr + c.pendingProducts;
       // Barcode clients: the QR counter only shows if old QR work is left.
       final showQr = app.qrGenerationEnabled || pendingQr > 0;
+      // Refused items stay on the phone and are retried automatically.
+      final waiting = c.pendingInventory + c.failed;
 
       return AppCard(
-        onTap: c.failed > 0 ? onShowIssues : null,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -214,25 +202,13 @@ class _SyncCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (!sync.isSyncing.value && state != SyncUiState.notConfigured)
-                  IconButton(
-                    tooltip: 'Synchroniser maintenant',
-                    icon: const Icon(Icons.sync_rounded),
-                    onPressed: () async {
-                      if (await app.verifyOnline()) sync.requestSync(reason: 'manual', force: true);
-                    },
-                  ),
               ],
             ),
-            if (detail != null && state != SyncUiState.synced) ...[
-              const SizedBox(height: 10),
-              Text(detail, style: AppText.muted.copyWith(fontSize: 12.5, color: st.fg)),
-            ],
             const SizedBox(height: 14),
             Row(
               children: [
                 Expanded(
-                  child: _Stat(label: 'Inventaire en attente', value: c.pendingInventory, color: c.pendingInventory > 0 ? AppColor.warning : AppColor.success),
+                  child: _Stat(label: 'Inventaire en attente', value: waiting, color: waiting > 0 ? AppColor.warning : AppColor.success),
                 ),
                 if (showQr) ...[
                   const SizedBox(width: 8),
@@ -240,23 +216,8 @@ class _SyncCard extends StatelessWidget {
                     child: _Stat(label: 'QR en attente', value: pendingQr, color: pendingQr > 0 ? AppColor.warning : AppColor.success),
                   ),
                 ],
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _Stat(label: 'À vérifier', value: c.failed, color: c.failed > 0 ? AppColor.danger : AppColor.success),
-                ),
               ],
             ),
-            if (c.failed > 0) ...[
-              const SizedBox(height: 10),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: onShowIssues,
-                  icon: const Icon(Icons.chevron_right_rounded),
-                  label: const Text('Voir les éléments à vérifier'),
-                ),
-              ),
-            ],
           ],
         ),
       );

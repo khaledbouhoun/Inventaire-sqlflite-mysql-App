@@ -67,10 +67,8 @@ class InventaireWidget extends StatelessWidget {
                 if (state == SyncState.pending)
                   const AppPill.warning(label: 'En attente', icon: Icons.cloud_upload_outlined)
                 else if (state == SyncState.failed)
-                  AppPill.danger(
-                    label: item.syncErrorCode == SyncErrorCode.conflict ? 'Conflit' : 'À vérifier',
-                    icon: Icons.error_outline_rounded,
-                  )
+                  // Retried automatically (no review screen any more).
+                  const AppPill.warning(label: 'Nouvel essai', icon: Icons.refresh_rounded)
                 else
                   const AppPill.success(label: 'Synchronisé', icon: Icons.cloud_done_outlined),
               ],

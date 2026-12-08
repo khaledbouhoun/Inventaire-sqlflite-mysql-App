@@ -260,10 +260,8 @@ void main() {
     final left = await d.sync.flushBeforeLeaving();
     expect(left.unsynced, 1);
     final msg = pendingWarningMessage(left, LeaveAction.logout);
-    expect(msg, contains("1 saisie(s) d'inventaire en attente"));
-    expect(msg, contains('désinstallée'));
-
-    expect(msg, contains('quand le même employé se reconnectera'));
+    expect(msg, contains("1 élément n'est pas encore envoyé"));
+    expect(msg, contains('restent sur ce téléphone'));
     d.logout();
 
     // Another employee logs in on the same phone.

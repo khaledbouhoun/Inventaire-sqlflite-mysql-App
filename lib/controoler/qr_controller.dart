@@ -39,6 +39,8 @@ class QrController extends GetxController {
     super.onReady();
     _loadProducts();
     _setupSearchDebounce();
+    // Connection back: send pending QR and refresh the list automatically.
+    _onlineWorker = ever<int>(appController.backOnline, (_) => _refreshFromServer());
 
     scrollController.addListener(() {
       if (scrollController.position.pixels >= scrollController.position.maxScrollExtent - 200) {
@@ -50,6 +52,7 @@ class QrController extends GetxController {
 
   @override
   void onClose() {
+    _onlineWorker?.dispose();
     searchController.dispose();
     scrollController.dispose();
     super.onClose();
@@ -92,7 +95,13 @@ class QrController extends GetxController {
 
     isLoading.value = false;
 
-    if (appController.isOnline.value) {
+    if (appController.isOnline.value) await _refreshFromServer();
+  }
+
+  Worker? _onlineWorker;
+
+  Future<void> _refreshFromServer() async {
+    {
       await homeController.fetchArticles();
       products.assignAll(homeController.products);
       if (searchQuery.value.trim().isEmpty) {
@@ -260,49 +269,13 @@ class QrController extends GetxController {
   }
 
   void _showSuccessSnackbar(String message) {
-    if (Get.context != null) {
-      ScaffoldMessenger.of(Get.context!).showSnackBar(
-        SnackBar(
-          content: Row(
-            children: [
-              const Icon(Icons.check_circle, color: Colors.white),
-              const SizedBox(width: 10),
-              Expanded(child: Text(message)),
-            ],
-          ),
-          backgroundColor: Colors.green.shade600,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          margin: const EdgeInsets.all(10),
-          duration: const Duration(seconds: 2),
-        ),
-      );
-    } else {
-      debugPrint("Success: $message");
-    }
+    if (Get.context == null) return debugPrint('Success: $message');
+    showAppSnack(message, '', SnackType.success);
   }
 
   void _showErrorSnackbar(String message) {
-    if (Get.context != null) {
-      ScaffoldMessenger.of(Get.context!).showSnackBar(
-        SnackBar(
-          content: Row(
-            children: [
-              const Icon(Icons.error_outline, color: Colors.white),
-              const SizedBox(width: 10),
-              Expanded(child: Text(message)),
-            ],
-          ),
-          backgroundColor: Colors.red.shade600,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          margin: const EdgeInsets.all(10),
-          duration: const Duration(seconds: 3),
-        ),
-      );
-    } else {
-      debugPrint("Error: $message");
-    }
+    if (Get.context == null) return debugPrint('Error: $message');
+    showAppSnack(message, '', SnackType.error);
   }
 
   // Selection control

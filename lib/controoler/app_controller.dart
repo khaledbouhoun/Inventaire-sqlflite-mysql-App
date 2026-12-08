@@ -9,6 +9,7 @@ import 'package:invontaire_local/class/crud.dart';
 import 'package:invontaire_local/constant/app_config.dart';
 import 'package:invontaire_local/constant/linkapi.dart';
 import 'package:invontaire_local/data/db_helper.dart';
+import 'package:invontaire_local/fonctions/dialog.dart';
 import 'package:invontaire_local/main.dart';
 import 'package:invontaire_local/sync/sync_api.dart';
 import 'package:invontaire_local/sync/sync_models.dart';
@@ -77,6 +78,10 @@ class AppController extends GetxController with WidgetsBindingObserver {
 
   /// Server reachable (it may still refuse the API key: see [serverStatus]).
   RxBool isOnline = true.obs;
+
+  /// Incremented each time the server becomes reachable again after being
+  /// unreachable: open pages listen to it to upload and refresh by themselves.
+  final RxInt backOnline = 0.obs;
   final Rx<ServerStatus> serverStatus = (AppConfig.isApiKeyConfigured ? ServerStatus.ok : ServerStatus.notConfigured).obs;
 
   // Kept for existing widgets; mirror SyncService state.
@@ -99,6 +104,9 @@ class AppController extends GetxController with WidgetsBindingObserver {
         onLastSuccess: _saveLastSync,
         // Only the logged-in employee's records are sent with their token.
         currentUserNo: () => SessionManager.instance.currentUserNo,
+        // No review screen: conflicts keep the phone's value, refusals are retried.
+        autoResolveConflicts: true,
+        qrGenerationEnabled: () => qrGenerationEnabled,
       ),
       permanent: true,
     );
@@ -126,27 +134,21 @@ class AppController extends GetxController with WidgetsBindingObserver {
     sync.sessionExpired.value = true;
     if (_sessionDialogShown || Get.context == null) return;
     _sessionDialogShown = true;
-    Get.dialog(
-      AlertDialog(
-        title: const Text('Session expirée'),
-        content: const Text(
-          'Votre session a expiré. Vos saisies restent enregistrées sur ce téléphone '
-          'et seront envoyées après votre reconnexion.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Get.back(), child: const Text('Plus tard')),
-          FilledButton(
-            onPressed: () async {
-              Get.back();
-              await SessionManager.instance.end();
-              Get.offAll(() => const Login());
-            },
-            child: const Text('Se reconnecter'),
-          ),
-        ],
-      ),
-      barrierDismissible: false,
-    ).whenComplete(() => _sessionDialogShown = false);
+    showAppDialog(
+      title: 'Session expirée',
+      message: 'Vos saisies restent sur le téléphone.',
+      type: DialogType.warning,
+      icon: Icons.lock_clock_outlined,
+      confirmLabel: 'Se reconnecter',
+      cancelLabel: 'Plus tard',
+      dismissible: false,
+    ).then((relogin) async {
+      _sessionDialogShown = false;
+      if (relogin == true) {
+        await SessionManager.instance.end();
+        Get.offAll(() => const Login());
+      }
+    });
   }
 
   /// Logout: revokes the token on the server when reachable (best effort),
@@ -248,6 +250,7 @@ class AppController extends GetxController with WidgetsBindingObserver {
     debugPrint('Connectivity changed: $nowOnline');
     if (nowOnline) {
       sync.onConnectivityRestored();
+      backOnline.value++;
     } else {
       debugPrint('Offline mode: sync paused, data kept locally.');
     }

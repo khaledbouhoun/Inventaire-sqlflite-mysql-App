@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:invontaire_local/fonctions/dialog.dart';
 import 'package:invontaire_local/controoler/app_controller.dart';
 import 'package:invontaire_local/controoler/home_controller.dart';
 import 'package:invontaire_local/data/model/invontaie_model.dart';
@@ -48,7 +49,11 @@ class InvontaireController extends GetxController {
   final _searchQuery = ''.obs;
   String get searchQuery => _searchQuery.value;
 
-  List<Product?> _allProducts = [];
+  /// Always Home's current list: Home replaces it after each refresh (a copy
+  /// taken when this page opened missed products and barcodes downloaded
+  /// later, so a valid scan answered "Aucun article trouvé").
+  List<Product?> get _allProducts => _homeController.products;
+  Worker? _onlineWorker;
 
   // ==================== LIFECYCLE ====================
   @override
@@ -56,10 +61,13 @@ class InvontaireController extends GetxController {
     super.onInit();
     _initializeData();
     quantityController.addListener(_onQuantityChanged);
+    // Connection back: send and refresh this page automatically.
+    _onlineWorker = ever<int>(_appController.backOnline, (_) => fetchInvontaires());
   }
 
   @override
   void onClose() {
+    _onlineWorker?.dispose();
     quantityController.removeListener(_onQuantityChanged);
     quantityController.dispose();
     scrollController.dispose();
@@ -71,7 +79,6 @@ class InvontaireController extends GetxController {
     try {
       _buySettings = _homeController.buySettings;
       _sellSettings = _homeController.sellSettings;
-      _allProducts = _homeController.products;
 
       await fetchInvontaires();
     } catch (e) {
@@ -321,13 +328,14 @@ class InvontaireController extends GetxController {
       if (result != null && result.isNotEmpty) {
         debugPrint("SCANNED CODE: $result");
 
-        final product = findProductByScan(_allProducts, result);
+        // Home's list first; then the phone's database (always up to date,
+        // even if the list on screen was loaded before the last refresh).
+        final product = findProductByScan(_allProducts, result) ??
+            findProductByScan(await _appController.dbHelper.findProductsByScan(result), result);
         if (product != null) {
           selectArticle(product);
         } else {
-          _showErrorSnackbar(barcode
-              ? "Aucun article trouvé pour le code-barres : $result"
-              : "Aucun article trouvé pour le QR : $result");
+          _showErrorSnackbar('Article introuvable : $result');
         }
       }
     } catch (e) {
@@ -355,50 +363,13 @@ class InvontaireController extends GetxController {
   // ==================== UI FEEDBACK ====================
 
   void _showSuccessSnackbar(String message) {
-    if (Get.context == null) {
-      debugPrint("Success: $message");
-      return;
-    }
-
-    ScaffoldMessenger.of(Get.context!).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            const Icon(Icons.check_circle, color: Colors.white),
-            const SizedBox(width: 10),
-            Expanded(child: Text(message)),
-          ],
-        ),
-        backgroundColor: Colors.green.shade600,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        margin: const EdgeInsets.all(10),
-        duration: const Duration(seconds: 2),
-      ),
-    );
+    if (Get.context == null) return debugPrint('Success: $message');
+    showAppSnack(message, '', SnackType.success);
   }
 
   void _showErrorSnackbar(String message) {
-    if (Get.context == null) {
-      debugPrint("Error: $message");
-      return;
-    }
-
-    ScaffoldMessenger.of(Get.context!).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            const Icon(Icons.error_outline, color: Colors.white),
-            const SizedBox(width: 10),
-            Expanded(child: Text(message)),
-          ],
-        ),
-        backgroundColor: Colors.red.shade600,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        margin: const EdgeInsets.all(10),
-        duration: const Duration(seconds: 3),
-      ),
-    );
+    if (Get.context == null) return debugPrint('Error: $message');
+    showAppSnack(message, '', SnackType.error);
   }
+
 }

@@ -124,8 +124,8 @@ void main() {
       final after = User(usrNo: 7, usrLemp: 2, usrLempNom: 'Dépôt B', usrPntg: 2, usrPntgNom: 'Tour 2');
       final change = EmployeeContextChange.between(before, after);
       expect(change.hasChanged, isTrue);
-      expect(change.describe(), contains('Tour 1 → Tour 2'));
-      expect(change.describe(), contains('Dépôt A → Dépôt B'));
+      expect(change.describe(), contains('Tournée : Tour 2'));
+      expect(change.describe(), contains('Emplacement : Dépôt B'));
       expect(EmployeeContextChange.between(before, before).hasChanged, isFalse);
     });
 

@@ -102,7 +102,7 @@ class LiveApi implements SyncApi {
   Future<ApiResponse> uploadInventory(Invontaie line) => _post('uploadInventory', '$base/invontaies', line.toUploadJson());
 
   @override
-  Future<ApiResponse> fetchProducts() => _get('fetchProducts', '$base/products');
+  Future<ApiResponse> fetchProducts({String? etag}) => _get('fetchProducts', '$base/products');
 
   @override
   Future<ApiResponse> fetchGestQr(int lempNo, int usrNo) => _get('fetchGestQr', '$base/gestqr/$lempNo/$usrNo');

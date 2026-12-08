@@ -155,7 +155,10 @@ class Crud {
   Future<ApiResponse> post(String linkurl, Map<String, dynamic> data) =>
       _send(() => (_client?.post ?? http.post)(Uri.parse(linkurl), headers: requestHeaders, body: jsonEncode(data)), linkurl);
 
-  Future<ApiResponse> get(String linkurl) => _send(() => (_client?.get ?? http.get)(Uri.parse(linkurl), headers: requestHeaders), linkurl);
+  Future<ApiResponse> get(String linkurl, {Map<String, String>? headers}) => _send(
+    () => (_client?.get ?? http.get)(Uri.parse(linkurl), headers: headers == null ? requestHeaders : {...requestHeaders, ...headers}),
+    linkurl,
+  );
 
   Future<ApiResponse> _send(Future<http.Response> Function() request, String url) async {
     if (!AppConfig.isApiKeyConfigured) {

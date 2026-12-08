@@ -17,9 +17,14 @@ abstract class SyncApi {
   Future<ApiResponse> findGestQr(int lempNo, int usrNo, String prdNo);
   Future<ApiResponse> uploadInventory(Invontaie line);
 
-  Future<ApiResponse> fetchProducts();
+  /// GET /products. With [etag] (the ETag of the list already stored), an
+  /// unchanged list is answered 304 without body.
+  Future<ApiResponse> fetchProducts({String? etag});
 
-  /// GET /gestqr/{lemp}/{usr} — 404 "Record not found" means an empty list.
+  /// GET /gestqr/{lemp}/{usr}?with_deleted=1 — live records plus the ones
+  /// deleted through the API ({gqr_prd_no, gqr_deleted: true}) when the
+  /// answer has `X-Sync-Tombstones: 1`. Older servers: live records only,
+  /// 404 "Record not found" for an empty list.
   Future<ApiResponse> fetchGestQr(int lempNo, int usrNo);
   Future<ApiResponse> fetchInventory({required int usrNo, required int lempNo, required int pntgNo});
 
@@ -65,14 +70,17 @@ class HttpSyncApi implements SyncApi {
   Future<ApiResponse> uploadInventory(Invontaie line) => crud.post(AppLink.invontaies, line.toUploadJson());
 
   @override
-  Future<ApiResponse> fetchProducts() => crud.get(AppLink.products);
+  Future<ApiResponse> fetchProducts({String? etag}) =>
+      crud.get(AppLink.products, headers: etag == null || etag.isEmpty ? null : {'If-None-Match': etag});
 
   @override
-  Future<ApiResponse> fetchGestQr(int lempNo, int usrNo) => crud.get('${AppLink.gestqr}/$lempNo/$usrNo');
+  Future<ApiResponse> fetchGestQr(int lempNo, int usrNo) => crud.get('${AppLink.gestqr}/$lempNo/$usrNo?with_deleted=1');
 
   @override
   Future<ApiResponse> fetchInventory({required int usrNo, required int lempNo, required int pntgNo}) => crud.get(
-    Uri.parse(AppLink.invontaies).replace(queryParameters: {'usr_no': '$usrNo', 'lemp_no': '$lempNo', 'pntg_no': '$pntgNo'}).toString(),
+    Uri.parse(AppLink.invontaies)
+        .replace(queryParameters: {'usr_no': '$usrNo', 'lemp_no': '$lempNo', 'pntg_no': '$pntgNo', 'with_deleted': '1'})
+        .toString(),
   );
 
   @override

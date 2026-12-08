@@ -17,27 +17,20 @@ class EmployeeContextChange {
 
   String _name(String? nom, int? no) => (nom ?? '').isNotEmpty ? nom! : (no == null ? 'aucun' : 'n°$no');
 
-  /// French message shown to the employee.
+  /// Short French message shown to the employee.
   String describe() {
-    final lines = <String>[];
-    if (emplacementChanged) {
-      lines.add('Emplacement : ${_name(before.usrLempNom, before.usrLemp)} → ${_name(after.usrLempNom, after.usrLemp)}');
-    }
-    if (roundChanged) {
-      lines.add('Tournée : ${_name(before.usrPntgNom, before.usrPntg)} → ${_name(after.usrPntgNom, after.usrPntg)}');
-    }
-    lines.add(
-      'Les nouvelles saisies seront enregistrées dans la nouvelle affectation. '
-      'Les saisies déjà faites restent rattachées à leur tournée d\'origine.',
-    );
+    final lines = <String>[
+      if (emplacementChanged) 'Emplacement : ${_name(after.usrLempNom, after.usrLemp)}',
+      if (roundChanged) 'Tournée : ${_name(after.usrPntgNom, after.usrPntg)}',
+    ];
     return lines.join('\n');
   }
 
   /// Null when the employee can record inventory; otherwise the reason.
   static String? missingContext(User? user) {
     if (user == null || user.usrNo == null) return 'Utilisateur inconnu : reconnectez-vous.';
-    if (user.usrLemp == null) return "Aucun emplacement n'est affecté à votre compte. Contactez l'administrateur.";
-    if (user.usrPntg == null) return "Aucune tournée (pointage) n'est affectée à votre compte. Contactez l'administrateur.";
+    if (user.usrLemp == null) return 'Aucun emplacement affecté à votre compte.';
+    if (user.usrPntg == null) return 'Aucune tournée affectée à votre compte.';
     return null;
   }
 }

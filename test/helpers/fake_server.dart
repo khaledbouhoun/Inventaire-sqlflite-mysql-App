@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 
 import 'package:invontaire_local/class/crud.dart';
@@ -28,6 +29,19 @@ class FakeServer {
 
   /// False: server deployed before POST /gestqr/generate (404).
   bool generateSupported = true;
+
+  /// Server with the Dec 2026 refresh lists (`?with_deleted=1`): deletions
+  /// made through the API are listed as tombstones (X-Sync-Tombstones: 1).
+  bool tombstonesSupported = false;
+
+  /// QR records deleted through the API: 'lemp|usr|prd'.
+  final Set<String> gestqrDeletions = {};
+
+  /// Back-office DELETE /gestqr: [hard] = removed outside the API (no trace).
+  void adminDeleteQr(int lemp, int usr, String prd, {bool hard = false}) {
+    gestqr.removeWhere((g) => g['gqr_lemp_no'] == lemp && g['gqr_usr_no'] == usr && g['gqr_prd_no'] == prd);
+    if (!hard) gestqrDeletions.add('$lemp|$usr|$prd');
+  }
 
   /// Requests without a personal token are refused (401 token_required), as
   /// on the production server once ALLOW_LEGACY_CLIENTS is off.
@@ -82,6 +96,7 @@ class FakeServer {
       'gqr_date': b['gqr_date'],
     };
     gestqr.add(row);
+    gestqrDeletions.remove('${b['gqr_lemp_no']}|${b['gqr_usr_no']}|${b['gqr_prd_no']}');
     return ApiResponse(statusCode: 201, body: {'status': 'success', 'data': row});
   }
 
@@ -356,22 +371,41 @@ class FakeApi implements SyncApi {
   @override
   Future<ApiResponse> uploadInventory(Invontaie line) => _call('uploadInventory', () => server.postInventory(line.toUploadJson(), actor: actingAs));
 
+  /// Number of product lists actually sent (not answered 304).
+  int productDownloads = 0;
+
   @override
-  Future<ApiResponse> fetchProducts() => _call('fetchProducts', () => ApiResponse(statusCode: 200, body: server.products.values.map(Map.of).toList()));
+  Future<ApiResponse> fetchProducts({String? etag}) => _call('fetchProducts', () {
+    final list = server.products.values.map(Map.of).toList();
+    final tag = '"${jsonEncode(list).hashCode}"';
+    if (etag == tag) return ApiResponse(statusCode: 304, headers: {'etag': tag});
+    productDownloads++;
+    return ApiResponse(statusCode: 200, body: list, headers: {'etag': tag});
+  });
 
   @override
   Future<ApiResponse> fetchGestQr(int lempNo, int usrNo) => _call('fetchGestQr', () {
     final rows = server.gestqr.where((g) => g['gqr_lemp_no'] == lempNo && g['gqr_usr_no'] == usrNo).map(Map.of).toList();
+    if (server.tombstonesSupported) {
+      final live = rows.map((r) => r['gqr_prd_no']).toSet();
+      for (final k in server.gestqrDeletions) {
+        final p = k.split('|');
+        if (p[0] == '$lempNo' && p[1] == '$usrNo' && !live.contains(p[2])) {
+          rows.add({'gqr_lemp_no': lempNo, 'gqr_usr_no': usrNo, 'gqr_prd_no': p[2], 'gqr_deleted': true});
+        }
+      }
+      return ApiResponse(statusCode: 200, body: rows, headers: const {'x-sync-tombstones': '1'});
+    }
     return rows.isEmpty ? const ApiResponse(statusCode: 404, body: {'message': 'Record not found'}) : ApiResponse(statusCode: 200, body: rows);
   });
 
   @override
   Future<ApiResponse> fetchInventory({required int usrNo, required int lempNo, required int pntgNo}) => _call('fetchInventory', () {
     final rows = server.inventory.values
-        .where((r) => r['inv_deleted'] != true && r['inv_usr_no'] == usrNo && r['inv_lemp_no'] == lempNo && r['inv_pntg_no'] == pntgNo)
+        .where((r) => (server.tombstonesSupported || r['inv_deleted'] != true) && r['inv_usr_no'] == usrNo && r['inv_lemp_no'] == lempNo && r['inv_pntg_no'] == pntgNo)
         .map((r) => {...r, 'inv_date': (r['inv_date'] ?? '2026-12-01T10:00:00').toString()})
         .toList();
-    return ApiResponse(statusCode: 200, body: rows);
+    return ApiResponse(statusCode: 200, body: rows, headers: server.tombstonesSupported ? const {'x-sync-tombstones': '1'} : const {});
   });
 
   @override

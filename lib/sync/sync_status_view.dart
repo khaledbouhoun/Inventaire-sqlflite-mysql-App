@@ -82,8 +82,8 @@ SyncUiStyle styleOfSyncState(SyncUiState s) {
         AppColor.danger,
         AppColor.dangerSoft,
         Icons.error_outline_rounded,
-        'À vérifier',
-        'En ligne — des éléments ont été refusés',
+        'Nouvel essai',
+        'En ligne — nouvel essai automatique',
       );
     case SyncUiState.pending:
       return const SyncUiStyle(
