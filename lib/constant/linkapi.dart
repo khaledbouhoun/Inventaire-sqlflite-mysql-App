@@ -4,7 +4,7 @@ class AppLink {
   // ===============================
   // Base server URL
   // ===============================
-  // Default: https://inventaire.zakawatt.dz/api — override with API_BASE_URL in env.json.
+  // Default: https://inventaire.zakawatt.com/api — override with API_BASE_URL in env.json.
   static const String server = AppConfig.apiBaseUrl;
   //
   // ===============================

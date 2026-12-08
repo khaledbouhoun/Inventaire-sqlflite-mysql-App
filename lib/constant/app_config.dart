@@ -11,7 +11,7 @@ class AppConfig {
 
   /// Optional override of the API base URL (e.g. a staging server).
   static const String _baseUrlOverride = String.fromEnvironment('API_BASE_URL');
-  static const String _defaultBaseUrl = 'https://inventaire.zakawatt.dz/api';
+  static const String _defaultBaseUrl = 'https://inventaire.zakawatt.com/api';
 
   static const String apiBaseUrl = _baseUrlOverride == '' ? _defaultBaseUrl : _baseUrlOverride;
 
