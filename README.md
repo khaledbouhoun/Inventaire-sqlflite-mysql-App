@@ -107,7 +107,7 @@ cp env.example.json env.json   # env.json is git-ignored, never commit it
 { "API_KEY": "same value as APP_API_KEY on the Laravel server", "API_BASE_URL": "" }
 ```
 
-`API_BASE_URL` is optional (default `https://inventaire.zakawatt.dz/api`); use it for a local/staging server, e.g. `http://192.168.1.10:8000/api`.
+`API_BASE_URL` is optional (default `https://inventaire.zakawatt.com/api`); use it for a local/staging server, e.g. `http://192.168.1.10:8000/api`.
 
 Protections against a build without key:
 

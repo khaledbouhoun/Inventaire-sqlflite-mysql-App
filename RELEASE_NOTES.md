@@ -23,7 +23,7 @@ branch (deploy the backend first). Full system notes: backend repository,
 - Change-feed cursor (`GET /api/invontaies/changes`), tombstones, conflict
   states, 429/503 back-off with `Retry-After`.
 - Build without `API_KEY`: the app shows "not configured" and sends nothing.
-- Production URL: `https://inventaire.zakawatt.dz/api` (overridable with
+- Production URL: `https://inventaire.zakawatt.com/api` (overridable with
   `API_BASE_URL` in `env.json`).
 
 ## Distribution
