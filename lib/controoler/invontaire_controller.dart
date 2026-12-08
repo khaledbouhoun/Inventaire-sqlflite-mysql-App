@@ -12,6 +12,7 @@ import 'package:invontaire_local/sync/inventory_editor.dart';
 import 'package:invontaire_local/view/screen/login.dart';
 import 'package:invontaire_local/view/screen/qrviewExample.dart';
 import 'package:invontaire_local/sync/quantity_expression.dart';
+import 'package:invontaire_local/sync/product_lookup.dart';
 
 /// Controller for managing inventory operations
 class InvontaireController extends GetxController {
@@ -273,13 +274,14 @@ class InvontaireController extends GetxController {
     final name = (product.prdNom ?? "").toLowerCase();
     final code = (product.prdNo ?? "").toLowerCase();
     final qr = (product.prdQr ?? "").toLowerCase();
-    final combinedText = "$code $name $qr";
+    final barcode = (product.prdBarcode ?? "").toLowerCase();
+    final combinedText = "$code $name $qr $barcode";
 
     if (parts.length > 1) {
       return parts.every((word) => combinedText.contains(word));
     }
 
-    return name.contains(query) || code.contains(query) || qr.contains(query);
+    return name.contains(query) || code.contains(query) || qr.contains(query) || barcode.contains(query);
   }
 
   Product _createCleanProduct(Product? p) {
@@ -289,6 +291,7 @@ class InvontaireController extends GetxController {
           ? _appController.removeQtyFromName(p.prdNom!)["cleanName"]
           : p.prdNom,
       prdQr: p.prdQr,
+      prdBarcode: p.prdBarcode,
     );
   }
 
@@ -312,26 +315,24 @@ class InvontaireController extends GetxController {
 
   Future<void> scanQRCode() async {
     try {
-      final result = await Get.to<String>(() => QRViewExample());
+      final barcode = _appController.barcodeMode;
+      final result = await Get.to<String>(() => QRViewExample(barcodeMode: barcode));
 
       if (result != null && result.isNotEmpty) {
-        debugPrint("QR CODE: $result");
+        debugPrint("SCANNED CODE: $result");
 
-        final product = _findProductByQR(result);
+        final product = findProductByScan(_allProducts, result);
         if (product != null) {
           selectArticle(product);
         } else {
-          _showErrorSnackbar("Aucun article trouvé pour le QR : $result");
+          _showErrorSnackbar(barcode
+              ? "Aucun article trouvé pour le code-barres : $result"
+              : "Aucun article trouvé pour le QR : $result");
         }
       }
     } catch (e) {
       debugPrint("QR Scan error: $e");
     }
-  }
-
-  Product? _findProductByQR(String qr) {
-    final qrCode = qr.split('/')[0].trim();
-    return _allProducts.firstWhereOrNull((product) => product?.prdNo == qrCode);
   }
 
   // ==================== UTILITIES ====================

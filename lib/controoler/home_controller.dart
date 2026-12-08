@@ -64,7 +64,10 @@ class HomeController extends GetxController with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && user != null) {
       appController.verifyOnline().then((online) {
-        if (online) refreshEmployeeContext();
+        if (online) {
+          refreshEmployeeContext();
+          appController.refreshClientMode();
+        }
       });
     }
   }
@@ -122,6 +125,7 @@ class HomeController extends GetxController with WidgetsBindingObserver {
     try {
       if (await appController.verifyOnline()) {
         await refreshEmployeeContext();
+        await appController.refreshClientMode();
       }
       await fetchArticles();
     } finally {
@@ -174,6 +178,10 @@ class HomeController extends GetxController with WidgetsBindingObserver {
   }
 
   void goToQrCodeSettings() {
+    if (!appController.qrGenerationEnabled) {
+      dialogfun.showWarningDialog('Génération désactivée', "Ce client utilise les codes-barres des produits : la génération de QR est désactivée.", null);
+      return;
+    }
     if (user?.usrLemp == null || user?.usrNo == null) {
       dialogfun.showWarningDialog('Génération impossible', "Aucun emplacement n'est affecté à votre compte. Contactez l'administrateur.", null);
       return;

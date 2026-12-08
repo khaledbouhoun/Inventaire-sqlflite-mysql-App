@@ -5,8 +5,12 @@ import 'package:invontaire_local/constant/color.dart';
 import 'package:invontaire_local/controoler/app_controller.dart';
 import 'package:qr_code_scanner_plus/qr_code_scanner_plus.dart';
 
+/// Camera scanner. Reads QR codes and 1D barcodes (EAN, UPC, Code 128...):
+/// the plugin scans every format when none is listed. In barcode client
+/// mode the frame is wide and short, the shape of a barcode.
 class QRViewExample extends StatefulWidget {
-  const QRViewExample({super.key});
+  final bool barcodeMode;
+  const QRViewExample({super.key, this.barcodeMode = false});
 
   @override
   State<StatefulWidget> createState() => _QRViewExampleState();
@@ -37,7 +41,11 @@ class _QRViewExampleState extends State<QRViewExample> with SingleTickerProvider
 
   @override
   Widget build(BuildContext context) {
-    final cutOut = MediaQuery.of(context).size.width * 0.72;
+    final screenWidth = MediaQuery.of(context).size.width;
+    final barcode = widget.barcodeMode;
+    final cutOutWidth = screenWidth * (barcode ? 0.86 : 0.72);
+    final cutOutHeight = barcode ? screenWidth * 0.45 : cutOutWidth;
+    final codeLabel = barcode ? 'code-barres' : 'code QR';
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -51,7 +59,7 @@ class _QRViewExampleState extends State<QRViewExample> with SingleTickerProvider
           padding: const EdgeInsets.only(left: 12),
           child: _GlassButton(icon: Icons.arrow_back_rounded, tooltip: 'Retour', onPressed: () => Get.back()),
         ),
-        title: const Text('Scanner le code QR', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 18)),
+        title: Text('Scanner le $codeLabel', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 18)),
         centerTitle: true,
       ),
       body: Stack(
@@ -65,7 +73,8 @@ class _QRViewExampleState extends State<QRViewExample> with SingleTickerProvider
               borderLength: 36,
               borderWidth: 6,
               overlayColor: Colors.black.withValues(alpha: 0.6),
-              cutOutSize: cutOut,
+              cutOutWidth: cutOutWidth,
+              cutOutHeight: cutOutHeight,
             ),
           ),
 
@@ -74,8 +83,8 @@ class _QRViewExampleState extends State<QRViewExample> with SingleTickerProvider
             Positioned.fill(
               child: Center(
                 child: SizedBox(
-                  width: cutOut - 24,
-                  height: cutOut - 24,
+                  width: cutOutWidth - 24,
+                  height: cutOutHeight - 24,
                   child: AnimatedBuilder(
                     animation: _animation,
                     builder: (context, child) => Align(
@@ -135,7 +144,9 @@ class _QRViewExampleState extends State<QRViewExample> with SingleTickerProvider
                               borderRadius: BorderRadius.circular(14),
                             ),
                             child: Icon(
-                              hasScanned ? Icons.check_circle_rounded : Icons.qr_code_scanner_rounded,
+                              hasScanned
+                                  ? Icons.check_circle_rounded
+                                  : (barcode ? Icons.barcode_reader : Icons.qr_code_scanner_rounded),
                               color: hasScanned ? AppColor.success : AppColor.primaryColor,
                               size: 26,
                             ),
@@ -147,7 +158,9 @@ class _QRViewExampleState extends State<QRViewExample> with SingleTickerProvider
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(
-                                  hasScanned ? 'Code QR scanné !' : 'Positionnez le code QR dans le cadre',
+                                  hasScanned
+                                      ? (barcode ? 'Code-barres scanné !' : 'Code QR scanné !')
+                                      : 'Positionnez le $codeLabel dans le cadre',
                                   style: AppText.heading.copyWith(color: hasScanned ? AppColor.success : AppColor.black),
                                 ),
                                 const SizedBox(height: 4),

@@ -6,17 +6,22 @@ class Product {
   String? prdQr;
   double? prdQte;
 
+  /// Barcode already printed on the product (imported on the server).
+  String? prdBarcode;
+
   /// SyncState of the local QR value (0 pending, 1 synced, 2 failed).
   int uploaded;
   String? syncError;
   String? syncErrorCode;
 
-  Product({this.prdNo, this.prdNom, this.prdQr, this.prdQte, this.uploaded = SyncState.synced, this.syncError, this.syncErrorCode});
+  Product({this.prdNo, this.prdNom, this.prdQr, this.prdQte, this.prdBarcode, this.uploaded = SyncState.synced, this.syncError, this.syncErrorCode});
 
   Product.fromJson(Map<String, dynamic> json) : uploaded = SyncState.synced {
     prdNo = json['prd_no']?.toString();
     prdNom = json['prd_nom'];
     prdQr = json['prd_qr'];
+    final rawBarcode = json['prd_barcode']?.toString().trim();
+    prdBarcode = (rawBarcode == null || rawBarcode.isEmpty) ? null : rawBarcode;
     final rawQte = json['prd_qte'];
     if (rawQte is num) {
       prdQte = rawQte.toDouble();
@@ -42,12 +47,13 @@ class Product {
     prdNom: prdNom,
     prdQr: prdQr ?? this.prdQr,
     prdQte: prdQte,
+    prdBarcode: prdBarcode,
     uploaded: uploaded,
     syncError: syncError,
     syncErrorCode: syncErrorCode,
   );
 
   Map<String, dynamic> toJson() {
-    return {'prd_no': prdNo, 'prd_nom': prdNom, 'prd_qr': prdQr, 'prd_qte': prdQte, 'uploaded': uploaded};
+    return {'prd_no': prdNo, 'prd_nom': prdNom, 'prd_qr': prdQr, 'prd_qte': prdQte, 'prd_barcode': prdBarcode, 'uploaded': uploaded};
   }
 }

@@ -104,14 +104,16 @@ class Home extends StatelessWidget {
                         icon: Icons.fact_check_outlined,
                         onTap: controller.goToInventaireList,
                       ),
-                      GotoWidget(
-                        text: "Génération Code Qr",
-                        subtitle: "Créer et imprimer les tickets QR",
-                        icon: Icons.qr_code_2_rounded,
-                        color: AppColor.success,
-                        background: AppColor.successSoft,
-                        onTap: controller.goToQrCodeSettings,
-                      ),
+                      // Hidden for barcode clients (set by the administrator).
+                      if (controller.appController.qrGenerationEnabled)
+                        GotoWidget(
+                          text: "Génération Code Qr",
+                          subtitle: "Créer et imprimer les tickets QR",
+                          icon: Icons.qr_code_2_rounded,
+                          color: AppColor.success,
+                          background: AppColor.successSoft,
+                          onTap: controller.goToQrCodeSettings,
+                        ),
                     ],
                   );
                 }),
@@ -187,6 +189,8 @@ class _SyncCard extends StatelessWidget {
       final last = sync.lastSuccess.value;
       final detail = sync.lastError.value;
       final pendingQr = c.pendingQr + c.pendingProducts;
+      // Barcode clients: the QR counter only shows if old QR work is left.
+      final showQr = app.qrGenerationEnabled || pendingQr > 0;
 
       return AppCard(
         onTap: c.failed > 0 ? onShowIssues : null,
@@ -230,10 +234,12 @@ class _SyncCard extends StatelessWidget {
                 Expanded(
                   child: _Stat(label: 'Inventaire en attente', value: c.pendingInventory, color: c.pendingInventory > 0 ? AppColor.warning : AppColor.success),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _Stat(label: 'QR en attente', value: pendingQr, color: pendingQr > 0 ? AppColor.warning : AppColor.success),
-                ),
+                if (showQr) ...[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _Stat(label: 'QR en attente', value: pendingQr, color: pendingQr > 0 ? AppColor.warning : AppColor.success),
+                  ),
+                ],
                 const SizedBox(width: 8),
                 Expanded(
                   child: _Stat(label: 'À vérifier', value: c.failed, color: c.failed > 0 ? AppColor.danger : AppColor.success),

@@ -29,7 +29,7 @@ class DBHelper {
   /// File name of the local database. The old backup code used another name
   /// ('InvontaireData.db') and therefore never exported anything.
   static const String databaseName = 'zakawatt_inventaire_Database.db';
-  static const int schemaVersion = 5;
+  static const int schemaVersion = 6;
 
   Database? _db;
   Future<Database>? _opening;
@@ -104,6 +104,7 @@ class DBHelper {
     await _migrateToV3(db, freshInstall: true);
     await _migrateToV4(db);
     await _migrateToV5(db);
+    await _migrateToV6(db);
   }
 
   static Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
@@ -119,6 +120,16 @@ class DBHelper {
     if (oldVersion < 5) {
       await _migrateToV5(db);
     }
+    if (oldVersion < 6) {
+      await _migrateToV6(db);
+    }
+  }
+
+  /// v6: barcode client mode. `prd_barcode` holds the barcode imported on
+  /// the server, so a scan finds the product offline. Additive only.
+  static Future<void> _migrateToV6(Database db) async {
+    await _addColumn(db, 'products', 'prd_barcode TEXT');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(prd_barcode)');
   }
 
   /// v5: remote deletions. `inv_server_deleted` marks a local line whose
@@ -450,12 +461,17 @@ class DBHelper {
         final no = p.prdNo;
         if (no == null || no.isEmpty) continue;
         incoming.add(no);
-        if (protected.contains(no)) continue;
+        if (protected.contains(no)) {
+          // Pending local QR value kept; the barcode comes from the server only.
+          batch.update('products', {'prd_barcode': p.prdBarcode}, where: 'prd_no = ?', whereArgs: [no]);
+          continue;
+        }
         batch.insert('products', {
           'prd_no': no,
           'prd_nom': p.prdNom,
           'prd_qr': p.prdQr,
           'prd_qte': p.prdQte,
+          'prd_barcode': p.prdBarcode,
           'uploaded': SyncState.synced,
           'sync_error': null,
           'sync_error_code': null,
