@@ -62,6 +62,15 @@ class AppController extends GetxController with WidgetsBindingObserver {
   DateTime? _lastOk;
 
   static const String _lastSyncKey = 'last_successful_sync';
+  static const String _clientModeKey = 'client_mode';
+
+  /// Client type set by the administrator (Windows app > Paramètres):
+  /// "qr" = employees generate QR labels; "barcode" = products already carry
+  /// a barcode, QR generation is hidden. Kept in SharedPreferences so the
+  /// choice applies offline; "qr" until the server said otherwise.
+  final RxString clientMode = 'qr'.obs;
+  bool get qrGenerationEnabled => clientMode.value != 'barcode';
+  bool get barcodeMode => clientMode.value == 'barcode';
 
   /// True when the server answered successfully in the last few seconds.
   bool get recentlyOnline => isOnline.value && _lastOk != null && DateTime.now().difference(_lastOk!) < _okCacheDuration;
@@ -96,6 +105,7 @@ class AppController extends GetxController with WidgetsBindingObserver {
     final prefs = Get.isRegistered<MyServices>() ? Get.find<MyServices>().sharedPreferences : null;
     final saved = prefs?.getString(_lastSyncKey);
     if (saved != null) sync.lastSuccess.value = DateTime.tryParse(saved);
+    clientMode.value = prefs?.getString(_clientModeKey) == 'barcode' ? 'barcode' : 'qr';
     ever<SyncCounts>(sync.counts, (c) {
       countGestQr.value = c.pendingQr + c.pendingProducts;
       countInvontaies.value = c.pendingInventory;
@@ -370,6 +380,22 @@ class AppController extends GetxController with WidgetsBindingObserver {
 
   /// Uploads pending rows. Returns how many were accepted.
   Future<int> syncPendingInvontaies() async => (await sync.requestSync(reason: 'inventory')).uploaded;
+
+  /// Reads the client type from the server (GET /api/settings). An older
+  /// server without this endpoint, or no answer, keeps the stored value.
+  Future<void> refreshClientMode() async {
+    try {
+      final res = await Get.find<Crud>().get(AppLink.settings);
+      if (!res.isSuccess || res.body is! Map) return;
+      final mode = (res.body as Map)['client_mode'] == 'barcode' ? 'barcode' : 'qr';
+      clientMode.value = mode;
+      if (Get.isRegistered<MyServices>()) {
+        await Get.find<MyServices>().sharedPreferences.setString(_clientModeKey, mode);
+      }
+    } catch (e) {
+      debugPrint('Client mode refresh failed: $e');
+    }
+  }
 
   Map<String, String> removeQtyFromName(String name) {
     String qtyText = "";

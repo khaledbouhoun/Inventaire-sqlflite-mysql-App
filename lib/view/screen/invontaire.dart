@@ -145,7 +145,10 @@ class _BottomActions extends StatelessWidget {
                     minimumSize: const Size(56, 56),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                   ),
-                  child: const Icon(Icons.qr_code_scanner_rounded, size: 28),
+                  child: Obx(() => Icon(
+                        controller.appController.barcodeMode ? Icons.barcode_reader : Icons.qr_code_scanner_rounded,
+                        size: 28,
+                      )),
                 ),
               ),
               const SizedBox(width: 10),

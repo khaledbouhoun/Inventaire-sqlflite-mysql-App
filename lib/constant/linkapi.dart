@@ -22,6 +22,11 @@ class AppLink {
   static const String me = "$server/user/me"; // the logged-in employee
 
   // ===============================
+  // Client settings (client_mode: qr | barcode), servers from Dec 2026
+  // ===============================
+  static const String settings = "$server/settings";
+
+  // ===============================
   // Product Endpoints
   // ===============================
   static const String products = "$server/products"; // GET list or POST create
