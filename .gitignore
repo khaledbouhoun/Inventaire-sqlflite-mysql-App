@@ -44,3 +44,19 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 env.json
+
+# Environment-specific build configs (keep only the example in git)
+env.*.json
+!env.example.json
+
+# Release signing material: NEVER commit (see docs/RELEASE_SIGNING.md)
+*.jks
+*.keystore
+*.p12
+*.pk8
+key.properties
+signing-lineage*.bin
+
+# Database dumps never belong in this repository
+*.sql
+*.sql.gz

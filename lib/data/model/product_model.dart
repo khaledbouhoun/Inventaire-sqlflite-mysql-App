@@ -1,14 +1,20 @@
+import 'package:invontaire_local/sync/sync_models.dart';
+
 class Product {
   String? prdNo;
   String? prdNom;
   String? prdQr;
   double? prdQte;
-  String? uploaded;
 
-  Product({this.prdNo, this.prdNom, this.prdQr, this.prdQte});
+  /// SyncState of the local QR value (0 pending, 1 synced, 2 failed).
+  int uploaded;
+  String? syncError;
+  String? syncErrorCode;
 
-  Product.fromJson(Map<String, dynamic> json) {
-    prdNo = json['prd_no'];
+  Product({this.prdNo, this.prdNom, this.prdQr, this.prdQte, this.uploaded = SyncState.synced, this.syncError, this.syncErrorCode});
+
+  Product.fromJson(Map<String, dynamic> json) : uploaded = SyncState.synced {
+    prdNo = json['prd_no']?.toString();
     prdNom = json['prd_nom'];
     prdQr = json['prd_qr'];
     final rawQte = json['prd_qte'];
@@ -17,16 +23,31 @@ class Product {
     } else if (rawQte is String) {
       prdQte = double.tryParse(rawQte.replaceAll(',', '.'));
     }
-    uploaded = (json['prd_qr'] == null || json['prd_qr'] == '') ? '0' : '1';
+    // SQLite rows carry their own state. It used to be re-derived from prd_qr,
+    // which silently turned a pending QR into "uploaded" on the next write.
+    final raw = json['uploaded'];
+    if (raw is num) {
+      uploaded = raw.toInt();
+    } else if (raw is String && int.tryParse(raw) != null) {
+      uploaded = int.parse(raw);
+    }
+    syncError = json['sync_error'];
+    syncErrorCode = json['sync_error_code'];
   }
 
+  bool get hasQr => (prdQr ?? '').isNotEmpty;
+
+  Product copyWith({String? prdQr}) => Product(
+    prdNo: prdNo,
+    prdNom: prdNom,
+    prdQr: prdQr ?? this.prdQr,
+    prdQte: prdQte,
+    uploaded: uploaded,
+    syncError: syncError,
+    syncErrorCode: syncErrorCode,
+  );
+
   Map<String, dynamic> toJson() {
-    return {
-      'prd_no': prdNo,
-      'prd_nom': prdNom,
-      'prd_qr': prdQr,
-      'prd_qte': prdQte,
-      'uploaded': uploaded,
-    };
+    return {'prd_no': prdNo, 'prd_nom': prdNom, 'prd_qr': prdQr, 'prd_qte': prdQte, 'uploaded': uploaded};
   }
 }

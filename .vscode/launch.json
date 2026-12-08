@@ -2,9 +2,23 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "invontaire_local",
+      "name": "invontaire_local (debug)",
       "request": "launch",
       "type": "dart",
+      "args": ["--dart-define-from-file=env.json"]
+    },
+    {
+      "name": "invontaire_local (profile)",
+      "request": "launch",
+      "type": "dart",
+      "flutterMode": "profile",
+      "args": ["--dart-define-from-file=env.json"]
+    },
+    {
+      "name": "invontaire_local (release)",
+      "request": "launch",
+      "type": "dart",
+      "flutterMode": "release",
       "args": ["--dart-define-from-file=env.json"]
     }
   ]

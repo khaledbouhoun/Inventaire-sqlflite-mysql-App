@@ -4,7 +4,9 @@ import 'package:invontaire_local/constant/app_theme.dart';
 import 'package:invontaire_local/constant/color.dart';
 import 'package:invontaire_local/controoler/app_controller.dart';
 import 'package:invontaire_local/controoler/home_controller.dart';
+import 'package:intl/intl.dart';
 import 'package:invontaire_local/fonctions/alertexitapp.dart';
+import 'package:invontaire_local/sync/sync_status_view.dart';
 import 'package:invontaire_local/view/widget/Goto_widget.dart';
 import 'package:invontaire_local/view/widget/onlinewidget.dart';
 import 'package:invontaire_local/view/widget/ui_kit.dart';
@@ -34,6 +36,14 @@ class Home extends StatelessWidget {
                     child: ListTile(leading: Icon(Icons.refresh_rounded), title: Text('Actualiser'), contentPadding: EdgeInsets.zero),
                   ),
                   PopupMenuItem(
+                    value: 'issues',
+                    child: ListTile(leading: Icon(Icons.rule_rounded), title: Text('Éléments à vérifier'), contentPadding: EdgeInsets.zero),
+                  ),
+                  PopupMenuItem(
+                    value: 'backup',
+                    child: ListTile(leading: Icon(Icons.save_alt_rounded), title: Text('Sauvegarder la base'), contentPadding: EdgeInsets.zero),
+                  ),
+                  PopupMenuItem(
                     value: 'logout',
                     child: ListTile(
                       leading: Icon(Icons.logout_rounded, color: AppColor.danger),
@@ -45,6 +55,10 @@ class Home extends StatelessWidget {
                 onSelected: (value) {
                   if (value == 'refresh') {
                     controller.onRefresh();
+                  } else if (value == 'issues') {
+                    controller.goToSyncIssues();
+                  } else if (value == 'backup') {
+                    controller.exportDatabase();
                   } else if (value == 'logout') {
                     controller.onLogout();
                   }
@@ -75,7 +89,7 @@ class Home extends StatelessWidget {
                         pointage: controller.user?.usrPntgNom ?? '',
                       ),
                       const SizedBox(height: 12),
-                      const _SyncCard(),
+                      _SyncCard(onShowIssues: controller.goToSyncIssues),
                       const SizedBox(height: 24),
                       const Padding(
                         padding: EdgeInsets.only(left: 4, bottom: 10),
@@ -151,69 +165,92 @@ class _UserBadge extends StatelessWidget {
   }
 }
 
-/// Online state plus pending (offline) items vs. synced.
+/// Synchronization state: online/offline, pending, refused items, last sync.
 class _SyncCard extends StatelessWidget {
-  const _SyncCard();
+  final VoidCallback onShowIssues;
+  const _SyncCard({required this.onShowIssues});
 
   @override
   Widget build(BuildContext context) {
     final app = Get.find<AppController>();
+    final sync = app.sync;
     return Obx(() {
-      final pendingInv = app.countInvontaies.value;
-      final pendingQr = app.countGestQr.value;
-      final pending = pendingInv + pendingQr;
-      final uploading = app.isUploading.value;
-      final online = app.isOnline.value;
-
-      final Color fg;
-      final Color bg;
-      final IconData icon;
-      final String title;
-      if (uploading) {
-        fg = AppColor.primaryColor;
-        bg = AppColor.primarySoft;
-        icon = Icons.cloud_sync_rounded;
-        title = 'Synchronisation en cours…';
-      } else if (!online) {
-        fg = AppColor.danger;
-        bg = AppColor.dangerSoft;
-        icon = Icons.cloud_off_rounded;
-        title = 'Hors ligne — données enregistrées localement';
-      } else if (pending > 0) {
-        fg = AppColor.warning;
-        bg = AppColor.warningSoft;
-        icon = Icons.cloud_upload_outlined;
-        title = 'En ligne — éléments en attente';
-      } else {
-        fg = AppColor.success;
-        bg = AppColor.successSoft;
-        icon = Icons.cloud_done_rounded;
-        title = 'En ligne — tout est synchronisé';
-      }
+      final c = sync.counts.value;
+      final state = resolveSyncUiState(
+        server: app.serverStatus.value,
+        online: app.isOnline.value,
+        syncing: sync.isSyncing.value,
+        authBlocked: sync.authBlocked.value,
+        counts: c,
+      );
+      final st = styleOfSyncState(state);
+      final last = sync.lastSuccess.value;
+      final detail = sync.lastError.value;
+      final pendingQr = c.pendingQr + c.pendingProducts;
 
       return AppCard(
+        onTap: c.failed > 0 ? onShowIssues : null,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                IconTile(icon: icon, color: fg, background: bg, size: 40),
+                IconTile(icon: st.icon, color: st.fg, background: st.bg, size: 40),
                 const SizedBox(width: 12),
-                Expanded(child: Text(title, style: AppText.body.copyWith(fontWeight: FontWeight.w700))),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(st.title, style: AppText.body.copyWith(fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 2),
+                      Text(
+                        last == null ? 'Aucune synchronisation complète' : 'Dernière synchronisation : ${DateFormat('dd/MM HH:mm').format(last)}',
+                        style: AppText.muted.copyWith(fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                if (!sync.isSyncing.value && state != SyncUiState.notConfigured)
+                  IconButton(
+                    tooltip: 'Synchroniser maintenant',
+                    icon: const Icon(Icons.sync_rounded),
+                    onPressed: () async {
+                      if (await app.verifyOnline()) sync.requestSync(reason: 'manual', force: true);
+                    },
+                  ),
               ],
             ),
+            if (detail != null && state != SyncUiState.synced) ...[
+              const SizedBox(height: 10),
+              Text(detail, style: AppText.muted.copyWith(fontSize: 12.5, color: st.fg)),
+            ],
             const SizedBox(height: 14),
             Row(
               children: [
                 Expanded(
-                  child: _Stat(label: 'Inventaire en attente', value: pendingInv, color: pendingInv > 0 ? AppColor.warning : AppColor.success),
+                  child: _Stat(label: 'Inventaire en attente', value: c.pendingInventory, color: c.pendingInventory > 0 ? AppColor.warning : AppColor.success),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Expanded(
                   child: _Stat(label: 'QR en attente', value: pendingQr, color: pendingQr > 0 ? AppColor.warning : AppColor.success),
                 ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _Stat(label: 'À vérifier', value: c.failed, color: c.failed > 0 ? AppColor.danger : AppColor.success),
+                ),
               ],
             ),
+            if (c.failed > 0) ...[
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: onShowIssues,
+                  icon: const Icon(Icons.chevron_right_rounded),
+                  label: const Text('Voir les éléments à vérifier'),
+                ),
+              ),
+            ],
           ],
         ),
       );

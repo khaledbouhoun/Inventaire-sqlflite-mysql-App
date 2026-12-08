@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:invontaire_local/auth/session.dart';
+import 'package:invontaire_local/class/api_messages.dart';
 import 'package:invontaire_local/class/crud.dart';
 import 'package:invontaire_local/constant/linkapi.dart'; // Assumed to contain base API link
 import 'package:invontaire_local/controoler/app_controller.dart';
@@ -10,7 +12,7 @@ import 'package:invontaire_local/view/screen/home.dart';
 
 class LoginController extends GetxController {
   // Dependencies (assuming these are correctly configured)
-  final Crud crud = Crud();
+  final Crud crud = Get.find<Crud>();
   // final AppLink appLink = Get.find<AppLink>(); // Removed as it's not used here
   final MyServices myServices = Get.find();
   Dialogfun dialogfun = Dialogfun();
@@ -54,18 +56,14 @@ class LoginController extends GetxController {
   Future<void> fetchUsers() async {
     if (_fetchingUsers) return;
     _fetchingUsers = true;
-    print("Fetching users for login...");
     try {
       isLoading.value = true;
-      // We still fetch users to populate the dropdown for selection.
-      final response = await crud.get(AppLink.users);
+      // Names only: assignments and roles need a personal token.
+      final response = await crud.get(AppLink.userDirectory);
 
-      if (response.statusCode == 200) {
-        // The response body is assumed to be a List<Map<String, dynamic>>
-        final List<dynamic> data = response.body;
-
-        users.value = data
-            .map((e) => User.fromJson(e as Map<String, dynamic>))
+      if (response.isSuccess && response.body is List) {
+        users.value = (response.body as List)
+            .map((e) => User.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList();
 
         if (users.isEmpty) {
@@ -75,15 +73,10 @@ class LoginController extends GetxController {
           );
         }
       } else {
-        throw Exception('Server returned status code: ${response.statusCode}');
+        users.clear();
+        final (title, message) = describeApiProblem(response);
+        dialogfun.showSnackError(title, message);
       }
-    } catch (e) {
-      users.clear();
-      dialogfun.showSnackError(
-        'Erreur',
-        'Erreur lors du chargement des utilisateurs: Impossible de se connecter au serveur.',
-      );
-      debugPrint('Error fetching users: $e');
     } finally {
       isLoading.value = false;
       _fetchingUsers = false;
@@ -107,51 +100,54 @@ class LoginController extends GetxController {
       try {
         isLoading.value = true;
 
-        // 1. Prepare data to send to the server's login endpoint
         final loginData = {
-          // Using usr_nom (username) to log in, as implemented in your PHP file
           'usr_nom': selectedUser.value!.usrNom,
           'usr_pas': passwordController.text, // Send plain password to server
-          'remember': false, // Example: set this based on a checkbox if needed
-          // 'remember': rememberMe.value, // Example: set this based on a checkbox if needed
+          'remember': false,
+          // Asks the server for this employee's personal token.
+          'device_name': SessionManager.instance.deviceName,
         };
 
-        // 2. Make the POST request to the server login API
         final response = await crud.post(AppLink.login, loginData);
 
-        if (response.statusCode == 200) {
+        final session = response.statusCode == 200 ? Session.fromLoginAnswer(response.body, selected: selectedUser.value) : null;
+        if (session != null) {
           appController.markOnline();
-          // Login successful. The server responded with user data and maybe a token.
-          // Assuming response.body is a Map<String, dynamic> containing the logged-in User data.
-
-          // Save user data (e.g., token) if necessary, and navigate to Home
-          Get.off(
-            () => Home(),
-            arguments: {'user': selectedUser.value, 'success': true},
-          );
-        } else if (response.statusCode == 401) {
-          // Unauthorized - Server explicitly stated invalid credentials
+          await SessionManager.instance.start(session);
+          passwordController.clear();
+          appController.sync.onSessionStarted();
+          // The login answer carries the CURRENT emplacement / round.
+          final user = _mergeLoginAnswer(selectedUser.value!, response.body);
+          Get.off(() => Home(), arguments: {'user': user, 'success': true});
+        } else if (response.statusCode == 401 && !response.isApiKeyRejected) {
           dialogfun.showSnackError(
             'Erreur',
             'Mot de passe ou utilisateur incorrect.',
           );
         } else {
-          // Other server error
-          dialogfun.showSnackError(
-            'Erreur',
-            'Erreur serveur lors de la connexion. Code: ${response.statusCode}',
-          );
+          final (title, message) = describeApiProblem(response);
+          dialogfun.showSnackError(title, message);
         }
-      } catch (e) {
-        dialogfun.showSnackError(
-          'Erreur',
-          'Impossible de se connecter au service de connexion.',
-        );
-        debugPrint('Secure Login error: $e');
       } finally {
         isLoading.value = false;
       }
     }
+  }
+
+  User _mergeLoginAnswer(User selected, dynamic body) {
+    if (body is! Map) return selected;
+    int? asInt(dynamic v) => v is num ? v.toInt() : (v is String ? int.tryParse(v) : null);
+    final lemp = asInt(body['usr_lemp']);
+    final pntg = asInt(body['usr_pntg']);
+    return User(
+      usrNo: asInt(body['usr_no']) ?? selected.usrNo,
+      usrNom: body['usr_nom']?.toString() ?? selected.usrNom,
+      usrLemp: body.containsKey('usr_lemp') ? lemp : selected.usrLemp,
+      usrPntg: body.containsKey('usr_pntg') ? pntg : selected.usrPntg,
+      // Names come from the user list; keep them only if the ids did not change.
+      usrLempNom: lemp == selected.usrLemp ? selected.usrLempNom : null,
+      usrPntgNom: pntg == selected.usrPntg ? selected.usrPntgNom : null,
+    );
   }
 
   @override

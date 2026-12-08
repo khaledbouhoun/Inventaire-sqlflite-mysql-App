@@ -1,9 +1,11 @@
+import 'package:invontaire_local/constant/app_config.dart';
+
 class AppLink {
   // ===============================
   // Base server URL
   // ===============================
-  // static const String server = "http://127.0.0.1:8000/api";
-  static const String server = "https://inventaire.zakawatt.dz/api";
+  // Default: https://inventaire.zakawatt.com/api — override with API_BASE_URL in env.json.
+  static const String server = AppConfig.apiBaseUrl;
   //
   // ===============================
   // Test Endpoint
@@ -16,6 +18,8 @@ class AppLink {
   static const String users = "$server/user"; // GET all users, POST register
   static const String login = "$server/user/login";
   static const String logout = "$server/user/logout";
+  static const String userDirectory = "$server/user/directory"; // names only (login screen)
+  static const String me = "$server/user/me"; // the logged-in employee
 
   // ===============================
   // Product Endpoints
@@ -32,6 +36,8 @@ class AppLink {
   // Gestqr Endpoints
   // ===============================
   static const String gestqr = "$server/gestqr"; // GET all, POST create
+  // One QR generation (product prd_qr + QR record) in one request (servers from Dec 2026).
+  static const String gestqrGenerate = "$server/gestqr/generate";
 
   // ===============================
   // Invontaie Endpoints

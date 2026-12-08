@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:invontaire_local/sync/quantity_expression.dart';
 import 'package:invontaire_local/constant/app_theme.dart';
 import 'package:invontaire_local/constant/color.dart';
 import 'package:invontaire_local/controoler/invontaire_controller.dart';
@@ -263,7 +264,8 @@ class _QuantityInputField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final result = formatFrNumber(controller.calculate(controller.quantityController.text));
+    final value = controller.calculate(controller.quantityController.text);
+    final result = value == null ? (controller.quantityController.text.trim().isEmpty ? '—' : 'invalide') : formatFrNumber(value);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -317,6 +319,9 @@ class _QuantityInputField extends StatelessWidget {
     if (!decimalExpressionRegex.hasMatch(value)) {
       return 'Veuillez entrer un nombre ou une expression valide utilisant +, -, et * '
           '(ex. : 123.5, 5*10-3, 45.2+56)';
+    }
+    if (evaluateQuantity(value) == null) {
+      return 'Expression invalide : impossible de calculer la quantité.';
     }
 
     return null;

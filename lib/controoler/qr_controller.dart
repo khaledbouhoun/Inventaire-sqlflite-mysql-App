@@ -45,7 +45,7 @@ class QrController extends GetxController {
         loadMore();
       }
     });
-    print("--QR Controller ready");
+    debugPrint("--QR Controller ready");
   }
 
   @override
@@ -110,7 +110,7 @@ class QrController extends GetxController {
   // ----------------------------------------------------------
 
   void _setupSearchDebounce() {
-    print("--Setting up search debounce");
+    debugPrint("--Setting up search debounce");
     debounce(searchQuery, (_) => performOptimizedSearch(), time: const Duration(milliseconds: 200));
   }
 
@@ -171,37 +171,22 @@ class QrController extends GetxController {
     final prod = selectedProduct.value;
     if (prod == null) return;
     if (prod.prdQr != null && prod.prdQr!.isNotEmpty) return;
+    final user = homeController.user;
+    if (user?.usrNo == null || user?.usrLemp == null) {
+      _showErrorSnackbar("Aucun emplacement n'est affecté à votre compte : génération impossible.");
+      return;
+    }
 
     processingProductId.value = prod.prdNo ?? '';
 
     try {
-      // String cleanName = prod.prdNom ?? "No Name";
-
-      // if (prod.prdNom != null) {
-      //   final qtyRegex = RegExp(
-      //     r'/\s*Qte\s*[:=]?\s*(\d+)\s*$',
-      //     caseSensitive: false,
-      //   );
-      //   final match = qtyRegex.firstMatch(prod.prdNom!);
-      //   if (match != null) {
-      //     cleanName = prod.prdNom!.replaceAll(qtyRegex, '').trim();
-      //   }
-      // }
-      // print("cleanName : $cleanName");
-      // prod.prdQr = "${prod.prdNo} / $cleanName";
       final Map<String, String> nameAndQty = appController.removeQtyFromName(prod.prdNom ?? "");
       prod.prdQr = "${prod.prdNo} / ${nameAndQty['cleanName']}";
+      prod.uploaded = 0;
 
-      bool success = await appController.dbHelper.insertGestQrAndProductInTransaction(
-        prod,
-        homeController.user!.usrNo!,
-        homeController.user!.usrLemp!,
-      );
-      if (success) {
-        _showSuccessSnackbar("QR généré et enregistré localement");
-      } else {
-        _showErrorSnackbar("Erreur lors de la génération locale du QR");
-      }
+      // Saved locally first (pending); never lost if the upload fails.
+      final created = await appController.dbHelper.insertGestQrAndProductInTransaction(prod, user!.usrNo!, user.usrLemp!);
+      _showSuccessSnackbar(created ? "QR généré et enregistré localement" : "QR déjà généré pour cet article");
 
       _updateProductInLists(prod);
       await appController.refreshPendingCounts();
@@ -210,12 +195,11 @@ class QrController extends GetxController {
       await Future.delayed(const Duration(milliseconds: 500));
       selectedProduct.value = null;
 
-      if (success && await appController.verifyOnline()) {
-        await appController.syncPendingData();
-      }
+      // Queued even if a synchronization is already running.
+      appController.sync.requestSync(reason: 'qr_generated');
     } catch (e) {
-      print("Error generating QR: $e");
-      _dialogfun.showSnackError("Erreur", "Erreur de génération du QR : $e");
+      debugPrint("Error generating QR: $e");
+      _dialogfun.showSnackError("Erreur", "Le QR n'a pas pu être enregistré : $e");
     } finally {
       processingProductId.value = '';
     }
@@ -294,7 +278,7 @@ class QrController extends GetxController {
         ),
       );
     } else {
-      print("Success: $message");
+      debugPrint("Success: $message");
     }
   }
 
@@ -317,7 +301,7 @@ class QrController extends GetxController {
         ),
       );
     } else {
-      print("Error: $message");
+      debugPrint("Error: $message");
     }
   }
 

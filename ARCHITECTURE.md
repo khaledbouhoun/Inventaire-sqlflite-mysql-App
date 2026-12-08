@@ -62,29 +62,28 @@ Every request carries the static `X-API-KEY` header. The app gets no session tok
 sequenceDiagram
   participant C as Controller
   participant D as SQLite
-  participant A as AppController
+  participant Q as SyncService
   participant S as API
-  C->>D: insert row (is_uploaded = 0)
-  C->>A: refreshPendingCounts()
-  A->>S: GET /test (5 s timeout)
-  alt reachable
-    A->>S: POST pending rows one by one
-    S-->>A: 200/201
-    A->>D: mark uploaded = 1
-  else unreachable
-    A->>A: markOffline(), keep rows pending
+  C->>D: save row (state 0 = pending)
+  C->>Q: requestSync() (queued if a pass is running)
+  Q->>S: POST pending rows (one pass at a time, shared lock)
+  alt 200/201
+    Q->>D: state 1 (only if not edited meanwhile)
+  else 409 / 404 / 422
+    Q->>D: verify, else state 2 + reason (kept)
+  else offline / 5xx
+    Q->>Q: keep pending, retry with backoff
+  else 401
+    Q->>Q: pause queue ("Clé API refusée")
   end
+  Note over Q,S: refresh = upload first, then download + non-destructive merge
 ```
 
-Sync starts in three situations:
+Full rules, states and the inventory conflict policy: [docs/SYNC.md](docs/SYNC.md).
+`AppController` owns connectivity monitoring and the app lifecycle; `SyncService`
+(`lib/sync/`) owns every upload, download, retry and status counter.
 
-1. The app starts and the database opens.
-2. The online state changes from offline to online. Three things can trigger that change: a connectivity event, the app returning to the foreground (`verifyOnline` on resume), or the user pulling to refresh.
-3. A QR code is generated or an inventory line is saved.
-
-`connectivity_plus` alone doesn't prove the server is up, so every sync calls `GET /test` first. That check also works on a local network with no internet access. If an upload fails during a sync, the server is checked again and the rest of the loop stops when it's unreachable.
-
-## Database (schema v2)
+## Database (schema v3)
 
 ```mermaid
 erDiagram
@@ -118,7 +117,7 @@ erDiagram
   products ||--o{ invontaie : "inv_prd_no"
 ```
 
-The relationships in the diagram are logical only; no foreign keys are declared. `invontaie` also stores denormalised display names (`inv_lemp_nom`, `inv_pntg_nom`, `inv_usr_nom`, `inv_prd_nom`). `lemp` is the location (*emplacement*) and `pntg` is the stock-take point (*pointage*). Migration v1 → v2 adds `products.prd_qte`. Bulk downloads replace local rows inside a single transaction and batch.
+The relationships in the diagram are logical only; no foreign keys are declared. `invontaie` also stores denormalised display names (`inv_lemp_nom`, `inv_pntg_nom`, `inv_usr_nom`, `inv_prd_nom`). `lemp` is the location (*emplacement*) and `pntg` is the stock-take point (*pointage*). Migration v1 → v2 adds `products.prd_qte`; v2 → v3 adds the sync columns (`sync_error`, `sync_error_code`, `last_sync_attempt`, `retry_count`, and for `invontaie` `inv_uuid`, `inv_client_rev`, `inv_rev`, `inv_server_no`, `inv_server_qte`, `inv_server_exp`, `inv_server_rev`) plus identity indexes. Downloads are merged inside a transaction and never delete or overwrite rows in state 0 or 2.
 
 ## Technical decisions
 

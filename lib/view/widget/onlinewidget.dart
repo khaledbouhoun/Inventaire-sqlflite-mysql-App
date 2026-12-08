@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:invontaire_local/constant/app_theme.dart';
-import 'package:invontaire_local/constant/color.dart';
 import 'package:invontaire_local/controoler/app_controller.dart';
 import 'package:invontaire_local/controoler/home_controller.dart';
+import 'package:invontaire_local/sync/sync_status_view.dart';
 import 'package:invontaire_local/view/widget/ui_kit.dart';
 
 /// Forces a connectivity re-check; refreshes Home data when back online.
@@ -14,31 +14,13 @@ Future<void> _recheck(AppController c) async {
   }
 }
 
-enum _SyncState { uploading, online, offline }
-
-class _SyncStyle {
-  final Color fg;
-  final Color bg;
-  final IconData icon;
-  final String label;
-  const _SyncStyle(this.fg, this.bg, this.icon, this.label);
-}
-
-_SyncState _stateOf(AppController c) {
-  if (c.isUploading.value) return _SyncState.uploading;
-  return c.isOnline.value ? _SyncState.online : _SyncState.offline;
-}
-
-_SyncStyle _styleOf(_SyncState s) {
-  switch (s) {
-    case _SyncState.uploading:
-      return const _SyncStyle(AppColor.primaryColor, AppColor.primarySoft, Icons.cloud_sync_rounded, 'Synchronisation…');
-    case _SyncState.online:
-      return const _SyncStyle(AppColor.success, AppColor.successSoft, Icons.cloud_done_rounded, 'En ligne');
-    case _SyncState.offline:
-      return const _SyncStyle(AppColor.danger, AppColor.dangerSoft, Icons.cloud_off_rounded, 'Hors ligne');
-  }
-}
+SyncUiState _stateOf(AppController c) => resolveSyncUiState(
+  server: c.serverStatus.value,
+  online: c.isOnline.value,
+  syncing: c.sync.isSyncing.value,
+  authBlocked: c.sync.authBlocked.value,
+  counts: c.sync.counts.value,
+);
 
 /// Full-width sync status banner (login screen).
 class OnlineLoginWidget extends StatelessWidget {
@@ -48,7 +30,7 @@ class OnlineLoginWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = Get.find<AppController>();
     return Obx(() {
-      final st = _styleOf(_stateOf(controller));
+      final st = styleOfSyncState(_stateOf(controller));
       return AnimatedContainer(
         duration: const Duration(milliseconds: 250),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -56,12 +38,12 @@ class OnlineLoginWidget extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _Dot(color: st.fg, animate: controller.isUploading.value),
+            _Dot(color: st.fg, animate: controller.sync.isSyncing.value),
             const SizedBox(width: 8),
             Icon(st.icon, size: 18, color: st.fg),
             const SizedBox(width: 6),
             Text(
-              st.label,
+              st.badge,
               style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: st.fg),
             ),
           ],
@@ -79,8 +61,8 @@ class OnlineWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = Get.find<AppController>();
     return Obx(() {
-      final st = _styleOf(_stateOf(controller));
-      final pending = controller.countInvontaies.value + controller.countGestQr.value;
+      final st = styleOfSyncState(_stateOf(controller));
+      final pending = controller.sync.counts.value.unsynced;
       return Padding(
         padding: const EdgeInsets.only(right: 12),
         child: Center(
@@ -92,10 +74,10 @@ class OnlineWidget extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _Dot(color: st.fg, animate: controller.isUploading.value),
+                  _Dot(color: st.fg, animate: controller.sync.isSyncing.value),
                   const SizedBox(width: 6),
                   Text(
-                    st.label,
+                    st.badge,
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: st.fg),
                   ),
                   if (pending > 0) ...[const SizedBox(width: 6), _CountBubble(count: pending, color: st.fg)],
@@ -120,12 +102,12 @@ class MiniOnlineWidget extends StatelessWidget {
     final controller = Get.find<AppController>();
     return Obx(() {
       final state = _stateOf(controller);
-      final st = _styleOf(state);
+      final st = styleOfSyncState(state);
       final n = count?.value ?? 0;
       return Padding(
         padding: const EdgeInsets.only(right: 12),
         child: Tooltip(
-          message: st.label,
+          message: st.badge,
           child: GestureDetector(
             onTap: () => _recheck(controller),
             child: Container(
@@ -138,7 +120,7 @@ class MiniOnlineWidget extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(st.icon, size: 20, color: st.fg),
-                  if (state == _SyncState.uploading) ...[
+                  if (state == SyncUiState.syncing) ...[
                     const SizedBox(width: 6),
                     Text(
                       formatFrNumber(n),
