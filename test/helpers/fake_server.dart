@@ -165,7 +165,10 @@ class FakeServer {
     }
     final rev = existing['inv_rev'] as int;
     if (existing['inv_deleted'] == true) {
-      if (uuid != null && baseRev == rev) {
+      // The administrator's deletion wins over anything based on the deleted
+      // line; only a new count (no base, another edit id) is stored again.
+      final freshCount = uuid != null && baseNo == null && (baseRev == null || baseRev == 0) && existing['inv_uuid'] != uuid;
+      if (freshCount) {
         existing
           ..['inv_exp'] = b['inv_exp']
           ..['inv_qte'] = (b['inv_qte'] as num).toDouble()
@@ -175,7 +178,7 @@ class FakeServer {
           ..['inv_client_rev'] = clientRev
           ..['inv_deleted'] = false
           ..['inv_seq'] = ++changeSeq;
-        return ApiResponse(statusCode: 200, body: {'status': 'success', 'code': 'restored', 'data': Map.of(existing)});
+        return ApiResponse(statusCode: 201, body: {'status': 'success', 'code': 'created', 'data': Map.of(existing)});
       }
       return ApiResponse(statusCode: 409, body: {'status': 'error', 'code': 'deleted_on_server', 'data': Map.of(existing)});
     }
@@ -242,8 +245,6 @@ class FakeServer {
     row
       ..['inv_deleted'] = true
       ..['inv_rev'] = (row['inv_rev'] as int) + 1
-      ..['inv_uuid'] = null
-      ..['inv_client_rev'] = null
       ..['inv_updated_at'] = _stamp()
       ..['inv_seq'] = ++changeSeq;
   }
@@ -253,6 +254,8 @@ class FakeServer {
     final row = inventory[key]!;
     row
       ..['inv_deleted'] = false
+      ..['inv_uuid'] = null
+      ..['inv_client_rev'] = null
       ..['inv_rev'] = (row['inv_rev'] as int) + 1
       ..['inv_updated_at'] = _stamp()
       ..['inv_seq'] = ++changeSeq;

@@ -9,6 +9,7 @@ import 'package:invontaire_local/data/model/product_model.dart';
 import 'package:invontaire_local/sync/sync_models.dart';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:invontaire_local/sync/product_lookup.dart';
 
 /// Local working database (SQLite).
 ///
@@ -582,13 +583,13 @@ class DBHelper {
   /// same barcode, product code (QR label "<prd_no> / ..."), or an all-digit
   /// barcode equal without leading zeros. [findProductByScan] picks the match.
   Future<List<Product>> findProductsByScan(String scanned) async {
-    final value = scanned.trim();
+    final value = cleanScan(scanned);
     if (value.isEmpty) return const [];
     final db = await database;
     final code = value.split('/').first.trim();
     final rows = await db.query(
       'products',
-      where: 'prd_barcode = ? OR prd_no = ?',
+      where: 'trim(prd_barcode) = ? COLLATE NOCASE OR trim(prd_no) = ? COLLATE NOCASE',
       whereArgs: [value, code],
       limit: 5,
     );
@@ -1229,6 +1230,11 @@ class DBHelper {
             result.removed++;
           }
           for (final u in unsynced) {
+            // A new count started on the phone (no server line behind it)
+            // is not an edit of the deleted line: it is sent as it is and
+            // the server stores it as a new count.
+            final freshCount = u.invServerNo == null && (u.invRev ?? 0) == 0 && u.isUploaded == SyncState.pending;
+            if (freshCount) continue;
             await txn.update(
               'invontaie',
               {

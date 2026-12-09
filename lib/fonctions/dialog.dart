@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:invontaire_local/fonctions/navigation.dart';
 import 'package:invontaire_local/constant/color.dart';
 
 enum DialogType { success, error, warning, info }
@@ -59,7 +60,7 @@ Future<bool?> showAppDialog({
   );
 }
 
-/// Non-dismissible "working…" card; close it with [Get.back].
+/// Non-dismissible "working…" card; close it with [closeRoute].
 void showBusyDialog(String text) {
   Get.dialog(
     PopScope(
@@ -152,7 +153,7 @@ class _AppDialog extends StatelessWidget {
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton(
-                    onPressed: () => Get.back(result: true),
+                    onPressed: () => closeRoute(true),
                     style: FilledButton.styleFrom(
                       backgroundColor: fg,
                       foregroundColor: Colors.white,
@@ -166,7 +167,7 @@ class _AppDialog extends StatelessWidget {
                   SizedBox(
                     width: double.infinity,
                     child: TextButton(
-                      onPressed: () => Get.back(result: false),
+                      onPressed: () => closeRoute(false),
                       style: TextButton.styleFrom(
                         foregroundColor: AppColor.textMuted,
                         padding: const EdgeInsets.symmetric(vertical: 12),

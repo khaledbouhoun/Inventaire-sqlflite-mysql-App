@@ -216,9 +216,9 @@ class InvontaireController extends GetxController {
     if (article == null) return;
 
     // Clean product name
-    article.prdNom = _appController.removeQtyFromName(
-      article.prdNom!,
-    )['cleanName'];
+    if (article.prdNom != null) {
+      article.prdNom = _appController.removeQtyFromName(article.prdNom!)['cleanName'];
+    }
 
     selectedArticle.value = article;
     _scrollToTop();

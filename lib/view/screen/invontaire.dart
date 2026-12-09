@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:invontaire_local/fonctions/navigation.dart';
 import 'package:invontaire_local/sync/quantity_expression.dart';
 import 'package:invontaire_local/constant/app_theme.dart';
 import 'package:invontaire_local/constant/color.dart';
@@ -19,7 +20,7 @@ class Invontaire extends GetView<InvontaireController> {
       backgroundColor: AppColor.background,
       appBar: AppBar(
         toolbarHeight: 64,
-        leading: AppBackButton(onPressed: () => Get.back()),
+        leading: AppBackButton(onPressed: () => closeRoute()),
         leadingWidth: 60,
         title: AppBarTitle(
           title: 'Liste Inventaire',
@@ -145,10 +146,8 @@ class _BottomActions extends StatelessWidget {
                     minimumSize: const Size(56, 56),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                   ),
-                  child: Obx(() => Icon(
-                        controller.appController.barcodeMode ? Icons.barcode_reader : Icons.qr_code_scanner_rounded,
-                        size: 28,
-                      )),
+                  // QR icon in both modes (the scanner reads QR codes and barcodes).
+                  child: const Icon(Icons.qr_code_scanner_rounded, size: 28),
                 ),
               ),
               const SizedBox(width: 10),
@@ -381,8 +380,8 @@ class _SearchDialog extends StatelessWidget {
                     return _SearchResultItem(
                       article: article!,
                       onTap: () {
+                        closeRoute();
                         controller.selectArticle(article);
-                        Get.back();
                       },
                     );
                   },
