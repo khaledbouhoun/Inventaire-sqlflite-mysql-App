@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:invontaire_local/fonctions/navigation.dart';
 import 'package:invontaire_local/constant/app_theme.dart';
 import 'package:invontaire_local/constant/color.dart';
 import 'package:invontaire_local/controoler/app_controller.dart';
@@ -57,7 +58,7 @@ class _QRViewExampleState extends State<QRViewExample> with SingleTickerProvider
         leadingWidth: 64,
         leading: Padding(
           padding: const EdgeInsets.only(left: 12),
-          child: _GlassButton(icon: Icons.arrow_back_rounded, tooltip: 'Retour', onPressed: () => Get.back()),
+          child: _GlassButton(icon: Icons.arrow_back_rounded, tooltip: 'Retour', onPressed: () => closeRoute()),
         ),
         title: Text('Scanner le $codeLabel', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 18)),
         centerTitle: true,
@@ -146,7 +147,7 @@ class _QRViewExampleState extends State<QRViewExample> with SingleTickerProvider
                             child: Icon(
                               hasScanned
                                   ? Icons.check_circle_rounded
-                                  : (barcode ? Icons.barcode_reader : Icons.qr_code_scanner_rounded),
+                                  : Icons.qr_code_scanner_rounded,
                               color: hasScanned ? AppColor.success : AppColor.primaryColor,
                               size: 26,
                             ),
@@ -205,7 +206,7 @@ class _QRViewExampleState extends State<QRViewExample> with SingleTickerProvider
 
         // Automatically return to previous page with result after a short delay
         Future.delayed(const Duration(milliseconds: 800), () {
-          Get.back(result: nameAndQty['cleanName']);
+          if (mounted) closeRoute(nameAndQty['cleanName']);
         });
       }
     });

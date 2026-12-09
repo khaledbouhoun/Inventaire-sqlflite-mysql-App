@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:invontaire_local/fonctions/navigation.dart';
 import 'package:invontaire_local/fonctions/dialog.dart';
 import 'package:invontaire_local/controoler/app_controller.dart';
 import 'package:invontaire_local/sync/sync_models.dart';
@@ -55,7 +56,7 @@ class SyncGuard {
     try {
       return await work;
     } finally {
-      if (Get.isDialogOpen ?? false) Get.back();
+      if (Get.isDialogOpen ?? false) closeRoute();
     }
   }
 }

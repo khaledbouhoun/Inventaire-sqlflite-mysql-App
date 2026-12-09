@@ -43,6 +43,8 @@ class AppLink {
   static const String gestqr = "$server/gestqr"; // GET all, POST create
   // One QR generation (product prd_qr + QR record) in one request (servers from Dec 2026).
   static const String gestqrGenerate = "$server/gestqr/generate";
+  // Products with a QR record at an emplacement, any employee (servers from Dec 2026).
+  static const String gestqrGenerated = "$server/gestqr/generated";
 
   // ===============================
   // Invontaie Endpoints

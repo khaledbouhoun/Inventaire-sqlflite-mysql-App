@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:invontaire_local/fonctions/navigation.dart';
 import 'package:invontaire_local/constant/app_theme.dart';
 import 'package:invontaire_local/constant/color.dart';
 import 'package:invontaire_local/controoler/qr_controller.dart';
@@ -21,7 +22,7 @@ class QrPage extends StatelessWidget {
       backgroundColor: AppColor.background,
       appBar: AppBar(
         toolbarHeight: 64,
-        leading: AppBackButton(onPressed: () => Get.back()),
+        leading: AppBackButton(onPressed: () => closeRoute()),
         leadingWidth: 60,
         title: AppBarTitle(
           title: 'Génération Code Qr',
@@ -154,8 +155,8 @@ class QrPage extends StatelessWidget {
                           product,
                           controller,
                           onTap: () {
+                            closeRoute();
                             controller.selectProduct(product);
-                            Get.back();
                           },
                         );
                       },

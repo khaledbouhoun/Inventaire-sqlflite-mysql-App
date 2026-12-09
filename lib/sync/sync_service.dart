@@ -376,7 +376,7 @@ class SyncService extends GetxService {
     } else if (report.retryLater > 0) {
       lastError.value = 'Serveur momentanément indisponible : nouvel essai automatique.';
     } else if (report.deletedOnServer > 0) {
-      lastError.value = '${report.deletedOnServer} saisie(s) sur des lignes supprimées : nouvel essai automatique.';
+      lastError.value = '${report.deletedOnServer} saisie(s) annulée(s) : ligne(s) supprimée(s) par l\'administrateur.';
     } else if (report.failed > 0) {
       lastError.value = '${report.failed} élément(s) refusé(s) : nouvel essai automatique.';
     }
@@ -392,7 +392,13 @@ class SyncService extends GetxService {
       if (l.syncErrorCode != SyncErrorCode.conflict || l.invNo == null || l.invUsrNo == null) continue;
       if (l.invServerRev == null && !l.invServerDeleted) continue; // nothing known to build on
       try {
-        final r = await db.resolveConflictKeepLocal(
+        // Deleted by an administrator (tombstone with a revision): the
+        // deletion wins, the line leaves the phone (its value is kept in the
+        // conflict history). Only a line removed outside the API (no
+        // revision) is sent again.
+        final adminDeleted = l.invServerDeleted && l.invServerRev != null;
+        final resolve = adminDeleted ? db.resolveConflictTakeServer : db.resolveConflictKeepLocal;
+        final r = await resolve(
           l.invNo!,
           expectedClientRev: l.invClientRev,
           expectedServerRev: l.invServerRev,

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:invontaire_local/auth/session.dart';
@@ -84,14 +86,45 @@ class HomeController extends GetxController with WidgetsBindingObserver {
     final all = await appController.dbHelper.getAllProducts();
     gestQr = (u.usrLemp == null || u.usrNo == null) ? <GestQr>[] : await appController.dbHelper.getGestQrFor(u.usrLemp!, u.usrNo!);
 
-    // A product shows a QR only if THIS employee generated one for it (or one
-    // is still waiting for upload on this phone).
-    final mine = gestQr.map((q) => q.gqrPrdNo).toSet();
+    // "QR already generated" is per emplacement: a product can sit in
+    // several emplacements. It shows a QR when a QR record exists for it at
+    // THIS emplacement: this employee's (pending ones included) or another
+    // employee's (list downloaded from the server, see _fetchGeneratedHere).
+    // A QR generated at another emplacement does not count.
+    final here = gestQr.map((q) => q.gqrPrdNo).toSet();
+    if (u.usrLemp != null) here.addAll(await _generatedHere(u.usrLemp!));
     products = all.map((p) {
-      if (mine.contains(p.prdNo) || (p.uploaded != 1 && p.hasQr)) return p;
+      if (here.contains(p.prdNo)) return p;
       return p.hasQr ? p.copyWith(prdQr: '') : p;
     }).toList();
     update();
+  }
+
+  static String _generatedKey(int lempNo) => 'qr_generated_lemp:$lempNo';
+
+  /// Products generated at [lempNo] by any employee, as last downloaded.
+  Future<Set<String>> _generatedHere(int lempNo) async {
+    final raw = await appController.dbHelper.getMeta(_generatedKey(lempNo));
+    if (raw == null || raw.isEmpty) return <String>{};
+    try {
+      return (jsonDecode(raw) as List).map((e) => '$e').toSet();
+    } catch (_) {
+      return <String>{};
+    }
+  }
+
+  /// Downloads the products already generated at [lempNo] (any employee).
+  /// Older servers (404) or a failed download keep the stored list.
+  Future<void> _fetchGeneratedHere(int lempNo) async {
+    try {
+      final res = await crud.get('${AppLink.gestqrGenerated}?lemp_no=$lempNo');
+      final body = res.body;
+      if (res.isSuccess && body is Map && body['products'] is List) {
+        await appController.dbHelper.setMeta(_generatedKey(lempNo), jsonEncode(body['products']));
+      }
+    } catch (e) {
+      debugPrint('Generated-at-emplacement list not refreshed: $e');
+    }
   }
 
   /// Uploads pending work, then downloads and merges server data. Pending
@@ -107,6 +140,7 @@ class HomeController extends GetxController with WidgetsBindingObserver {
     try {
       if (await appController.verifyOnline()) {
         final result = await appController.sync.refreshCatalog(lempNo: u!.usrLemp!, usrNo: u.usrNo!);
+        await _fetchGeneratedHere(u.usrLemp!);
         debugPrint('Refresh: $result');
         if (!result.productsOk || !result.gestQrOk) {
           dialogfun.showSnackWarning('Serveur injoignable', 'Données du téléphone conservées.');

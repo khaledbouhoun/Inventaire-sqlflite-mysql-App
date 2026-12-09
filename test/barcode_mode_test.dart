@@ -36,6 +36,12 @@ void main() {
       expect(findProductByScan(products, '0012345678905')?.prdNo, 'P3');
     });
 
+    test('scanner noise and letter case do not prevent a match', () {
+      expect(findProductByScan(products, '0612345678901\n')?.prdNo, 'P1');
+      expect(findProductByScan(products, '\x1d0612345678901')?.prdNo, 'P1');
+      expect(findProductByScan(products, 'p2')?.prdNo, 'P2');
+    });
+
     test('unknown or empty codes find nothing', () {
       expect(findProductByScan(products, '9999999999999'), isNull);
       expect(findProductByScan(products, '   '), isNull);

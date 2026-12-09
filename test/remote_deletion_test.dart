@@ -107,9 +107,8 @@ void main() {
       expect(d.api.calls.where((c) => c == 'uploadInventory'), isEmpty);
     });
 
-    test('keep my value: the line is restored on the server with it (same line, no duplicate)', () async {
+    test('keep my value cannot undo the administrator deletion (reported 2026-12-09)', () async {
       final d = await confirmed120();
-      final serverNo = server.inventory[key]!['inv_no'];
       server.adminDelete(key);
       await count(d, 130);
       await d.sync.requestSync();
@@ -118,11 +117,46 @@ void main() {
       await d.sync.requestSync();
 
       final row = server.inventory[key]!;
-      expect((row['inv_deleted'], row['inv_qte'], row['inv_rev'], row['inv_no']), (false, 130.0, 4, serverNo));
-      final l = (await lines(d)).single;
-      expect((l.isUploaded, l.invRev, l.invServerDeleted), (SyncState.synced, 4, false));
+      expect((row['inv_deleted'], row['inv_qte']), (true, 120), reason: 'still deleted, value untouched');
+    });
+
+    test('automatic mode (the app): an offline edit of a deleted line is dropped, the deletion wins', () async {
+      final d = await Device.create(server, user: 7, autoResolve: true);
+      await count(d, 100);
+      await d.sync.requestSync();
+      server.adminDelete(key);
+      await count(d, 130); // edited offline, before the phone learned of the deletion
+
+      final r = await d.sync.requestSync();
+
+      expect(server.inventory[key]!['inv_deleted'], isTrue, reason: 'not revived');
+      expect(server.inventory[key]!['inv_qte'], 100);
+      expect(await lines(d), isEmpty, reason: 'the line leaves the phone');
+      expect(r.deletedOnServer, greaterThan(0));
       final h = (await d.db.getConflictHistory(usrNo: 7)).single;
-      expect(h.action, ConflictHistoryEntry.keptLocal);
+      expect((h.action, h.discardedQte), (ConflictHistoryEntry.tookServer, 130.0));
+
+      // Later syncs leave it deleted.
+      await d.sync.requestSync();
+      expect(server.inventory[key]!['inv_deleted'], isTrue);
+      expect(await lines(d), isEmpty);
+    });
+
+    test('automatic mode: counting the product again after the deletion is stored', () async {
+      final d = await Device.create(server, user: 7, autoResolve: true);
+      await count(d, 100);
+      await d.sync.requestSync();
+      server.adminDelete(key);
+      await d.sync.requestSync(); // the phone learns of the deletion
+      expect(await lines(d), isEmpty);
+
+      await count(d, 40); // new count
+      await d.sync.requestSync();
+
+      final row = server.inventory[key]!;
+      expect((row['inv_deleted'], row['inv_qte']), (false, 40.0));
+      final l = (await lines(d)).single;
+      expect((l.isUploaded, l.invQte), (SyncState.synced, 40.0));
     });
 
     test('accept the deletion: the line leaves the phone, its value stays restorable', () async {
@@ -138,10 +172,11 @@ void main() {
       await d.sync.requestSync();
       expect(server.inventory[key]!['inv_deleted'], isTrue);
 
-      // Changed their mind: restore from history, which restores on the server.
+      // Restoring the value from the history cannot undo the administrator
+      // deletion either: only the administrator restores the line.
       expect(await d.db.restoreFromHistory(h.id, usrNo: 7), ConflictResolution.applied);
       await d.sync.requestSync();
-      expect((server.inventory[key]!['inv_deleted'], server.inventory[key]!['inv_qte']), (false, 130.0));
+      expect((server.inventory[key]!['inv_deleted'], server.inventory[key]!['inv_qte']), (true, 120.0));
     });
   });
 
