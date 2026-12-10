@@ -132,6 +132,8 @@ class Crud {
     return {
       ...headers,
       if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+      // Same token again: some hosts strip "Authorization" before PHP.
+      if (token != null && token.isNotEmpty) 'X-Authorization': 'Bearer $token',
       if (session.deviceId != null) 'X-Device-Id': session.deviceId!,
     };
   }

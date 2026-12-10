@@ -86,10 +86,12 @@ void main() {
       await m.load(deviceId: 'dev-1');
       await m.start(const Session(usrNo: 7, usrNom: 'employe', token: '1|abc'));
       expect(Crud.requestHeaders['Authorization'], 'Bearer 1|abc');
+      expect(Crud.requestHeaders['X-Authorization'], 'Bearer 1|abc');
       expect(Crud.requestHeaders['X-Device-Id'], 'dev-1');
       expect(m.deviceName, 'mobile-dev-1');
       await m.end();
       expect(Crud.requestHeaders.containsKey('Authorization'), isFalse);
+      expect(Crud.requestHeaders.containsKey('X-Authorization'), isFalse);
       expect(await m.store.read(), isNull);
     });
   });
